@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Search, MessageCircle, Plus, Send,
   Paperclip, Smile, MoreVertical,
@@ -49,11 +49,38 @@ const initialChats = [
 ];
 
 function App() {
+  const [backendStatus, setBackendStatus] = useState("connecting");
   const [chats, setChats] = useState(initialChats);
   const [activeId, setActiveId] = useState(1);
   const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
+
+  useEffect(() => {
+    async function checkBackend() {
+      try {
+        const response = await fetch(
+          "http://localhost:3000/api/health"
+        );
+
+        if (!response.ok) {
+          throw new Error("Backend request failed");
+        }
+
+        const data = await response.json();
+
+        console.log("Backend response:", data);
+
+        setBackendStatus("connected");
+      } catch (error) {
+        console.error("Backend connection error:", error);
+
+        setBackendStatus("disconnected");
+      }
+    }
+
+    checkBackend();
+  }, []);
 
   const activeChat = chats.find(chat => chat.id === activeId);
 
@@ -80,11 +107,11 @@ function App() {
       previous.map(chat =>
         chat.id === activeId
           ? {
-              ...chat,
-              messages: [...chat.messages, newMessage],
-              lastMessage: newMessage.text,
-              time: newMessage.time
-            }
+            ...chat,
+            messages: [...chat.messages, newMessage],
+            lastMessage: newMessage.text,
+            time: newMessage.time
+          }
           : chat
       )
     );
@@ -152,9 +179,17 @@ function App() {
 
         <div className="sidebar-footer">
           <div className="profile-avatar">Y</div>
+
           <div>
             <strong>Your Account</strong>
             <p>Personal workspace</p>
+
+            <div className={`backend-status ${backendStatus}`}>
+              <span className="status-dot"></span>
+              {backendStatus === "connecting" && "Connecting to server..."}
+              {backendStatus === "connected" && "Server connected"}
+              {backendStatus === "disconnected" && "Server unavailable"}
+            </div>
           </div>
         </div>
       </aside>
@@ -258,127 +293,3 @@ function App() {
 }
 
 export default App;
-
-
-// import { useState } from 'react'
-// import heroImg from './assets/hero.png'
-// import reactLogo from './assets/react.svg'
-// import viteLogo from './assets/vite.svg'
-// import './App.css'
-
-// function App() {
-//   const [count, setCount] = useState(0)
-
-//   return (
-//     <>
-//       <section id="center">
-//         <div className="hero">
-//           <img src={heroImg} className="base" width="170" height="179" alt="" />
-//           <img src={reactLogo} className="framework" alt="React logo" />
-//           <img src={viteLogo} className="vite" alt="Vite logo" />
-//         </div>
-//         <div>
-//           <h1>Get started</h1>
-//           <p>
-//             Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-//           </p>
-//         </div>
-//         <button
-//           type="button"
-//           className="counter"
-//           onClick={() => setCount((count) => count + 1)}
-//         >
-//           Count is {count}
-//         </button>
-//       </section>
-
-//       <div className="ticks"></div>
-
-//       <section id="next-steps">
-//         <div id="docs">
-//           <svg className="icon" role="presentation" aria-hidden="true">
-//             <use href="/icons.svg#documentation-icon"></use>
-//           </svg>
-//           <h2>Documentation</h2>
-//           <p>Your questions, answered</p>
-//           <ul>
-//             <li>
-//               <a href="https://vite.dev/" target="_blank">
-//                 <img className="logo" src={viteLogo} alt="" />
-//                 Explore Vite
-//               </a>
-//             </li>
-//             <li>
-//               <a href="https://react.dev/" target="_blank">
-//                 <img className="button-icon" src={reactLogo} alt="" />
-//                 Learn more
-//               </a>
-//             </li>
-//           </ul>
-//         </div>
-//         <div id="social">
-//           <svg className="icon" role="presentation" aria-hidden="true">
-//             <use href="/icons.svg#social-icon"></use>
-//           </svg>
-//           <h2>Connect with us</h2>
-//           <p>Join the Vite community</p>
-//           <ul>
-//             <li>
-//               <a href="https://github.com/vitejs/vite" target="_blank">
-//                 <svg
-//                   className="button-icon"
-//                   role="presentation"
-//                   aria-hidden="true"
-//                 >
-//                   <use href="/icons.svg#github-icon"></use>
-//                 </svg>
-//                 GitHub
-//               </a>
-//             </li>
-//             <li>
-//               <a href="https://chat.vite.dev/" target="_blank">
-//                 <svg
-//                   className="button-icon"
-//                   role="presentation"
-//                   aria-hidden="true"
-//                 >
-//                   <use href="/icons.svg#discord-icon"></use>
-//                 </svg>
-//                 Discord
-//               </a>
-//             </li>
-//             <li>
-//               <a href="https://x.com/vite_js" target="_blank">
-//                 <svg
-//                   className="button-icon"
-//                   role="presentation"
-//                   aria-hidden="true"
-//                 >
-//                   <use href="/icons.svg#x-icon"></use>
-//                 </svg>
-//                 X.com
-//               </a>
-//             </li>
-//             <li>
-//               <a href="https://bsky.app/profile/vite.dev" target="_blank">
-//                 <svg
-//                   className="button-icon"
-//                   role="presentation"
-//                   aria-hidden="true"
-//                 >
-//                   <use href="/icons.svg#bluesky-icon"></use>
-//                 </svg>
-//                 Bluesky
-//               </a>
-//             </li>
-//           </ul>
-//         </div>
-//       </section>
-
-//       <div className="ticks"></div>
-//       <section id="spacer"></section>
-//     </>
-//   )
-// }
-
-// export default App
