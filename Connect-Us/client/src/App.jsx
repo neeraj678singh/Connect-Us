@@ -1,5 +1,6 @@
 
 import { useState, useEffect } from "react";
+import { socket } from "./socket";
 import {
   Search, MessageCircle, Plus, Send,
   Paperclip, Smile, MoreVertical,
@@ -55,6 +56,24 @@ function App() {
   const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
+
+  useEffect(() => {
+    socket.on("connect", () => {
+      console.log("Connected to server:", socket.id);
+    });
+
+    socket.on("disconnect", (reason) => {
+      console.log("Disconnected:", reason);
+    });
+
+    socket.connect();
+
+    return () => {
+      socket.off("connect");
+      socket.off("disconnect");
+      socket.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     async function checkBackend() {
