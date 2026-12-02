@@ -75,11 +75,12 @@ function App() {
     }
 
     function handleIncomingMessage(data) {
-      console.log("CLIENT RECEIVED:", data.id, data.text);
+      const isSender = data.senderSocketId === socket.id;
+
       const newMessage = {
         id: data.id,
         text: data.text,
-        sender: data.senderSocketId === socket.id ? "me" : "them",
+        sender: isSender ? "me" : "them",
         time: new Date(data.sentAt).toLocaleTimeString([], {
           hour: "2-digit",
           minute: "2-digit",
@@ -98,7 +99,20 @@ function App() {
             : chat
         )
       );
+
+      // Only the receiving client acknowledges delivery
+      if (!isSender) {
+        socket.emit("message_delivered", {
+          messageId: data.id,
+        });
+      }
     }
+
+    function handleDeliveryReceipt(data) {
+      console.log("Message delivered to another client:", data);
+    }
+
+    socket.on("message_delivery_receipt", handleDeliveryReceipt);
 
     socket.on("receive_message", handleIncomingMessage);
     socket.on("connect", handleConnect);
@@ -112,6 +126,7 @@ function App() {
       socket.off("connect", handleConnect);
       socket.off("pong_server", handlePong);
       socket.off("disconnect", handleDisconnect);
+      socket.off("message_delivery_receipt", handleDeliveryReceipt);
       socket.disconnect();
     };
   }, []);
@@ -159,43 +174,56 @@ function App() {
     }
 
     const messageData = {
+      clientMessageId: crypto.randomUUID(),
       chatId: activeId,
       text: message.trim(),
     };
 
-    socket.emit("send_message", messageData, (response) => {
-      if (response.ok) {
-        console.log("Server acknowledgement:", response);
-      } else {
-        console.error("Message rejected:", response.error);
+    socket.timeout(5000).emit(
+      "send_message",
+      messageData,
+      (error, response) => {
+        if (error) {
+          console.error("Acknowledgement timeout!");
+          return;
+        }
+
+        if (!response.ok) {
+          console.error("Message rejected:", response.error);
+          return;
+        }
+
+        console.log("Message acknowledged:", response);
       }
-    });
+    );
 
     setMessage("");
   }
-
-  // function sendMessage(e) {
-  //   e.preventDefault();
-
-  //   if (!message.trim() || !activeChat) return;
-
-  //   if (!socket.connected) {
-  //     console.error("Cannot send message: not connected to server");
-  //     return;
-  //   }
-
-  //   socket.emit("send_message", {
-  //     chatId: activeId,
-  //     text: message.trim(),
-  //   });
-
-  //   setMessage("");
-  // }
 
   function selectChat(id) {
     setActiveId(id);
     setMobileChatOpen(true);
   }
+
+  // temporary function to check duplicate message handling
+  function testDuplicateMessage() {
+    const testMessage = {
+      clientMessageId: crypto.randomUUID(),
+      chatId: activeId,
+      text: "Testing duplicate prevention",
+    };
+
+    // First submission
+    socket.emit("send_message", testMessage, (response) => {
+      console.log("First submission:", response);
+    });
+
+    // Second submission with the SAME ID and content
+    socket.emit("send_message", testMessage, (response) => {
+      console.log("Second submission:", response);
+    });
+  }
+  // 
 
   return (
     <div className="app">
@@ -334,7 +362,13 @@ function App() {
                 onChange={e => setMessage(e.target.value)}
                 placeholder="Type your message..."
               />
-             
+
+              {/* insert test components here */}
+              <button type="button" onClick={testDuplicateMessage}>
+                Test duplicate prevention
+              </button>
+              {/*  */}
+
               <button
                 type="button"
                 className="icon-button emoji-button"
