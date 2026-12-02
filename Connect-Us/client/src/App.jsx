@@ -58,19 +58,60 @@ function App() {
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
 
   useEffect(() => {
-    socket.on("connect", () => {
+    function handleConnect() {
       console.log("Connected to server:", socket.id);
-    });
 
-    socket.on("disconnect", (reason) => {
+      socket.emit("ping_server", {
+        message: "Hello from Connect-Us frontend!",
+      });
+    }
+
+    function handlePong(data) {
+      console.log("Server response:", data);
+    }
+
+    function handleDisconnect(reason) {
       console.log("Disconnected:", reason);
-    });
+    }
+
+    function handleIncomingMessage(data) {
+      console.log("CLIENT RECEIVED:", data.id, data.text);
+      const newMessage = {
+        id: data.id,
+        text: data.text,
+        sender: data.senderSocketId === socket.id ? "me" : "them",
+        time: new Date(data.sentAt).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+      };
+
+      setChats(previous =>
+        previous.map(chat =>
+          chat.id === data.chatId
+            ? {
+              ...chat,
+              messages: [...chat.messages, newMessage],
+              lastMessage: newMessage.text,
+              time: newMessage.time,
+            }
+            : chat
+        )
+      );
+    }
+
+    socket.on("receive_message", handleIncomingMessage);
+    socket.on("connect", handleConnect);
+    socket.on("pong_server", handlePong);
+    socket.on("disconnect", handleDisconnect);
 
     socket.connect();
 
     return () => {
-      socket.off("connect");
-      socket.off("disconnect");
+      socket.off("receive_message", handleIncomingMessage);
+      socket.off("connect", handleConnect);
+      socket.off("pong_server", handlePong);
+      socket.off("disconnect", handleDisconnect);
       socket.disconnect();
     };
   }, []);
@@ -112,31 +153,44 @@ function App() {
 
     if (!message.trim() || !activeChat) return;
 
-    const newMessage = {
-      id: Date.now(),
+    if (!socket.connected) {
+      console.error("Cannot send message: not connected");
+      return;
+    }
+
+    const messageData = {
+      chatId: activeId,
       text: message.trim(),
-      sender: "me",
-      time: new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit"
-      })
     };
 
-    setChats(previous =>
-      previous.map(chat =>
-        chat.id === activeId
-          ? {
-            ...chat,
-            messages: [...chat.messages, newMessage],
-            lastMessage: newMessage.text,
-            time: newMessage.time
-          }
-          : chat
-      )
-    );
+    socket.emit("send_message", messageData, (response) => {
+      if (response.ok) {
+        console.log("Server acknowledgement:", response);
+      } else {
+        console.error("Message rejected:", response.error);
+      }
+    });
 
     setMessage("");
   }
+
+  // function sendMessage(e) {
+  //   e.preventDefault();
+
+  //   if (!message.trim() || !activeChat) return;
+
+  //   if (!socket.connected) {
+  //     console.error("Cannot send message: not connected to server");
+  //     return;
+  //   }
+
+  //   socket.emit("send_message", {
+  //     chatId: activeId,
+  //     text: message.trim(),
+  //   });
+
+  //   setMessage("");
+  // }
 
   function selectChat(id) {
     setActiveId(id);
@@ -280,7 +334,7 @@ function App() {
                 onChange={e => setMessage(e.target.value)}
                 placeholder="Type your message..."
               />
-
+             
               <button
                 type="button"
                 className="icon-button emoji-button"
