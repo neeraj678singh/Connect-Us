@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { pool } from "../../config/database.js";
 import { hashToken } from "./token.service.js";
-import { findActiveSession, revokeSession } from "./session.repository.js";
+import { findActiveSession, revokeSession, revokeAllUserSessions, findUserSessions } from "./session.repository.js";
 
 const SESSION_DURATION_DAYS = 30;
 
@@ -89,4 +89,16 @@ export async function validateSession(rawToken) {
 
 export async function logoutSession(sessionId, userId) {
     return revokeSession(sessionId, userId);
+}
+
+export async function revokeOtherSession(sessionId, userId) {
+    return revokeSession(sessionId, userId);
+}
+
+export async function logoutAllDevices(userId) {
+    return revokeAllUserSessions(userId);
+}
+
+export async function getUserSessions(userId) {
+    return findUserSessions(userId);
 }
