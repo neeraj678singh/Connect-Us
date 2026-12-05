@@ -3,6 +3,9 @@ import cors from "cors";
 import errorHandler from "./middleware/errorHandler.js";
 import env from "./config/env.js";
 import healthRouter from "./routes/health.routes.js";
+import authRoutes from "./modules/auth/auth.routes.js";
+import accountRoutes from "./modules/account/account.routes.js";
+
 
 const app = express();
 
@@ -17,7 +20,9 @@ app.use((req, res, next) => {
 });
 
 // Routes
+app.use("/api/auth", authRoutes);
 app.use("/api/health", healthRouter);
+app.use("/api/account", accountRoutes);
 
 // 404 handler
 app.use((req, res) => {
