@@ -1,10 +1,11 @@
-
+import { useAuth } from "./context/AuthContext.jsx";
+import AuthPage from "./components/AuthPage.jsx";
 import { useState, useEffect } from "react";
 import { socket } from "./socket";
 import {
   Search, MessageCircle, Plus, Send,
   Paperclip, Smile, MoreVertical,
-  Phone, Video, ArrowLeft
+  Phone, Video, ArrowLeft, LogOut
 } from "lucide-react";
 import "./App.css";
 
@@ -50,6 +51,7 @@ const initialChats = [
 ];
 
 function App() {
+  const { user, authLoading, authError, checkSession, logout } = useAuth();
   const [backendStatus, setBackendStatus] = useState("connecting");
   const [chats, setChats] = useState(initialChats);
   const [activeId, setActiveId] = useState(1);
@@ -58,6 +60,11 @@ function App() {
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
 
   useEffect(() => {
+
+    if (!user) {
+      return;
+    }
+
     function handleConnect() {
       console.log("Connected to server:", socket.id);
 
@@ -129,7 +136,8 @@ function App() {
       socket.off("message_delivery_receipt", handleDeliveryReceipt);
       socket.disconnect();
     };
-  }, []);
+
+  }, [user]);
 
   useEffect(() => {
     async function checkBackend() {
@@ -224,6 +232,31 @@ function App() {
     });
   }
   // 
+  
+  if (window.location.pathname === "/verify-email") {
+    return <AuthPage />;
+  }
+
+  if (authLoading) {
+    return <p>Checking your session...</p>;
+  }
+
+  if (authError) {
+    return (
+      <div>
+        <h2>Unable to connect</h2>
+        <p>We couldn't verify your session.</p>
+
+        <button onClick={checkSession}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthPage />;
+  }
 
   return (
     <div className="app">
@@ -279,11 +312,21 @@ function App() {
         </div>
 
         <div className="sidebar-footer">
-          <div className="profile-avatar">Y</div>
+          <div className="profile-avatar">
+            {user.displayName?.charAt(0).toUpperCase()}
+          </div>
 
           <div>
-            <strong>Your Account</strong>
-            <p>Personal workspace</p>
+            <strong>{user.displayName}</strong>
+            <p>@{user.username}</p>
+
+            <button
+              className="icon-button"
+              onClick={logout}
+              aria-label="Log out"
+            >
+              <LogOut size={20} />
+            </button>
 
             <div className={`backend-status ${backendStatus}`}>
               <span className="status-dot"></span>

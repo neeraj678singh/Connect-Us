@@ -1,9 +1,11 @@
+
 import http from "node:http";
 import { Server } from "socket.io";
+
 import initializeSocket from "./sockets/index.js";
 import app from "./app.js";
 import env from "./config/env.js";
-import { testDatabaseConnection } from "./config/database.js";
+import { pool, testDatabaseConnection } from "./config/database.js";
 
 const server = http.createServer(app);
 
@@ -11,10 +13,47 @@ const io = new Server(server, {
   cors: {
     origin: env.frontendOrigin,
     methods: ["GET", "POST"],
+    credentials: true,
   },
 });
 
 initializeSocket(io);
+
+let isShuttingDown = false;
+
+async function gracefulShutdown(signal) {
+  if (isShuttingDown) return;
+
+  isShuttingDown = true;
+
+  console.log(`${signal} received. Starting graceful shutdown...`);
+
+  // Stop accepting new HTTP connections.
+  server.close(async (serverError) => {
+    if (serverError) {
+      console.error("HTTP server shutdown error:", serverError);
+    }
+
+    try {
+      // Close Socket.IO connections.
+      await new Promise((resolve) => {
+        io.close(resolve);
+      });
+
+      // Close PostgreSQL pool.
+      await pool.end();
+
+      console.log("Graceful shutdown completed.");
+      process.exit(serverError ? 1 : 0);
+    } catch (error) {
+      console.error("Shutdown failed:", error);
+      process.exit(1);
+    }
+  });
+}
+
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 
 async function startServer() {
   try {
@@ -25,7 +64,6 @@ async function startServer() {
       user: database.database_user,
     });
 
-    // Start your existing HTTP server here.
     server.listen(env.port, () => {
       console.log(`Server running on port ${env.port}`);
     });

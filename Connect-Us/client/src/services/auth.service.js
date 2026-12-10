@@ -1,0 +1,53 @@
+
+import { apiRequest } from "./api.js";
+
+export async function getCsrfToken() {
+    return apiRequest("/auth/csrf-token", {
+        method: "GET",
+    });
+}
+
+export async function registerUser(userData, csrfToken) {
+    return apiRequest("/auth/register", {
+        method: "POST",
+        headers: {
+            "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify(userData),
+    });
+}
+
+export async function loginUser(credentials, csrfToken) {
+    return apiRequest("/auth/login", {
+        method: "POST",
+        headers: {
+            "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify(credentials),
+    });
+}
+
+export async function verifyEmail(token, csrfToken) {
+    return apiRequest("/auth/verify-email", {
+        method: "POST",
+        headers: {
+            "X-CSRF-Token": csrfToken,
+        },
+        body: JSON.stringify({ token }),
+    });
+}
+
+export async function logoutUser(csrfToken) {
+    return apiRequest("/auth/logout", {
+        method: "POST",
+        headers: {
+            "X-CSRF-Token": csrfToken,
+        },
+    });
+}
+
+export async function getCurrentUser() {
+    return apiRequest("/account/me", {
+        method: "GET",
+    });
+}

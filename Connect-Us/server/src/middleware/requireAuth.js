@@ -1,18 +1,26 @@
 import { validateSession } from "../modules/auth/session.service.js";
+import { SESSION_COOKIE_NAME } from "../modules/auth/auth.cookies.js";
 
 export async function requireAuth(req, res, next) {
     try {
+        const cookieToken = req.cookies?.[SESSION_COOKIE_NAME];
+
         const authorization = req.headers.authorization;
 
-        if (!authorization || !authorization.startsWith("Bearer ")) {
+        const bearerToken =
+            authorization?.startsWith("Bearer ")
+                ? authorization.slice(7)
+                : null;
+
+        const token = cookieToken || bearerToken;
+
+        if (!token) {
             return res.status(401).json({
                 success: false,
                 code: "UNAUTHENTICATED",
                 message: "Authentication required",
             });
         }
-
-        const token = authorization.slice(7);
 
         const session = await validateSession(token);
 
@@ -35,8 +43,8 @@ export async function requireAuth(req, res, next) {
             deviceId: session.deviceId,
         };
 
-        next();
+        return next();
     } catch (error) {
-        next(error);
+        return next(error);
     }
 }

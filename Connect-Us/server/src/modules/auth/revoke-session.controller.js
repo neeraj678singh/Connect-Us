@@ -1,10 +1,21 @@
-import { revokeOtherSession } from "./session.service.js";
+import { z } from "zod";
+
+const sessionIdSchema = z.string().uuid();
 
 export async function revokeSessionController(req, res, next) {
     try {
-        const { sessionId } = req.params;
+        const result = sessionIdSchema.safeParse(req.params.sessionId);
 
-        // Prevent this endpoint from revoking the current session.
+        if (!result.success) {
+            return res.status(400).json({
+                success: false,
+                code: "INVALID_SESSION_ID",
+                message: "Invalid session ID",
+            });
+        }
+
+        const sessionId = result.data;
+
         if (sessionId === req.session.id) {
             return res.status(400).json({
                 success: false,

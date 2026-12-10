@@ -46,7 +46,12 @@ export async function createSession(userId) {
             expiresInDays: SESSION_DURATION_DAYS,
         };
     } catch (error) {
-        await client.query("ROLLBACK");
+        try {
+            await client.query("ROLLBACK");
+        } catch (rollbackError) {
+            console.error("Session transaction rollback failed:", rollbackError);
+        }
+
         throw error;
     } finally {
         client.release();
@@ -68,15 +73,6 @@ export async function validateSession(rawToken) {
     if (!session) {
         return null;
     }
-
-    await pool.query(
-        `UPDATE sessions
-         SET last_seen_at = NOW()
-         WHERE id = $1
-           AND revoked_at IS NULL
-           AND expires_at > NOW()`,
-        [session.session_id]
-    );
 
     return {
         id: session.session_id,

@@ -83,6 +83,17 @@ async function runMigrations() {
                 console.log(`Applied ${version}`);
             } catch (error) {
                 await client.query("ROLLBACK");
+                console.error("Full PostgreSQL error:", error);
+                console.error("Error properties:", {
+                    message: error.message,
+                    position: error.position,
+                    internalPosition: error.internalPosition,
+                    internalQuery: error.internalQuery,
+                    where: error.where,
+                    file: error.file,
+                    line: error.line,
+                    routine: error.routine,
+                });
                 throw error;
             }
         }
@@ -104,6 +115,10 @@ try {
     await runMigrations();
 } catch (error) {
     console.error("Migration failed:", error.message);
+    console.error("Error position:", error.position);
+    console.error("Internal position:", error.internalPosition);
+    console.error("Where:", error.where);
+    console.error("Detail:", error.detail);
     process.exitCode = 1;
 } finally {
     await pool.end();

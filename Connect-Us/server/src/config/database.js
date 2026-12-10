@@ -5,11 +5,15 @@ import env from "./env.js";
 const { Pool } = pg;
 
 if (
+  !env.database.host ||
+  !Number.isInteger(env.database.port) ||
+  env.database.port < 1 ||
+  env.database.port > 65535 ||
   !env.database.name ||
   !env.database.user ||
   !env.database.password
 ) {
-  throw new Error("Missing required database configuration");
+  throw new Error("Invalid or missing database configuration");
 }
 
 export const pool = new Pool({

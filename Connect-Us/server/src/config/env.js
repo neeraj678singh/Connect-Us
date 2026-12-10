@@ -1,4 +1,3 @@
-
 import dotenv from "dotenv";
 
 dotenv.config();
@@ -9,6 +8,10 @@ const env = {
   frontendOrigin:
     process.env.FRONTEND_ORIGIN || "http://localhost:5173",
 
+  // Email configuration
+  resendApiKey: process.env.RESEND_API_KEY,
+  emailFrom: process.env.EMAIL_FROM,
+
   // Database configuration
   database: {
     host: process.env.DB_HOST || "localhost",
@@ -17,6 +20,9 @@ const env = {
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
   },
+
+  // CSRF configuration
+  csrfSecret: process.env.CSRF_SECRET,
 };
 
 export default env;
