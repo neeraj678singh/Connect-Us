@@ -1,9 +1,12 @@
-const isProduction = process.env.NODE_ENV === "production";
+import env from "../../config/env.js";
+
+const isProduction = env.nodeEnv === "production";
+const sameSite = env.cookieSameSite === "none" ? "none" : "lax";
 
 export const sessionCookieOptions = {
     httpOnly: true,
-    secure: isProduction,
-    sameSite: "lax",
+    secure: isProduction || sameSite === "none",
+    sameSite,
     path: "/",
 };
 

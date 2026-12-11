@@ -3,7 +3,9 @@ import { doubleCsrf } from "csrf-csrf";
 import env from "../config/env.js";
 import { SESSION_COOKIE_NAME } from "../modules/auth/auth.cookies.js";
 
-const isProduction = process.env.NODE_ENV === "production";
+const isProduction = env.nodeEnv === "production";
+const sameSite = env.cookieSameSite === "none" ? "none" : "lax";
+const cookieSecure = isProduction || sameSite === "none";
 
 const CSRF_CONTEXT_COOKIE = isProduction
     ? "__Host-connect_us_csrf_context"
@@ -35,8 +37,8 @@ const {
 
     cookieOptions: {
         httpOnly: true,
-        secure: isProduction,
-        sameSite: "lax",
+        secure: cookieSecure,
+        sameSite,
         path: "/",
     },
 
@@ -61,8 +63,8 @@ export function establishCsrfContext(req, res, next) {
 
         res.cookie(CSRF_CONTEXT_COOKIE, contextId, {
             httpOnly: true,
-            secure: isProduction,
-            sameSite: "lax",
+            secure: cookieSecure,
+            sameSite,
             path: "/",
             maxAge: 24 * 60 * 60 * 1000,
         });

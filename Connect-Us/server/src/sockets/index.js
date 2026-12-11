@@ -1,133 +1,211 @@
-import { randomUUID } from "node:crypto";
+import { validateSession } from "../modules/auth/session.service.js";
+import { SESSION_COOKIE_NAME } from "../modules/auth/auth.cookies.js";
+import {
+    assertConversationMembership,
+    sendMessage,
+    markMessageDelivered,
+    markConversationRead,
+} from "../modules/messaging/messaging.service.js";
+import { registerSocket, unregisterSocket } from "./socket.registry.js";
 
-function initializeSocket(io) {
-    // Stores messages already processed during this server run
-    const processedMessages = new Map();
+const SESSION_RECHECK_INTERVAL_MS = 30_000;
+
+function readCookie(cookieHeader, cookieName) {
+    if (typeof cookieHeader !== "string") return null;
+    for (const part of cookieHeader.split(";")) {
+        const separator = part.indexOf("=");
+        if (separator < 0) continue;
+        const name = part.slice(0, separator).trim();
+        if (name !== cookieName) continue;
+        const value = part.slice(separator + 1).trim();
+        try { return decodeURIComponent(value); }
+        catch { return null; }
+    }
+    return null;
+}
+
+function acknowledge(callback, payload) {
+    if (typeof callback === "function") callback(payload);
+}
+
+function roomForConversation(conversationId) {
+    return `conversation:${conversationId}`;
+}
+
+function roomForUser(userId) {
+    return `user:${userId}`;
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function safeSocketError(error) {
+    if (Number.isInteger(error?.statusCode) && error.statusCode < 500) {
+        return { ok: false, code: error.code ?? "REQUEST_ERROR", error: error.message };
+    }
+    console.error("Socket messaging operation failed:", error?.message);
+    return { ok: false, code: "INTERNAL_SERVER_ERROR", error: "The operation could not be completed" };
+}
+
+export default function initializeSocket(io) {
+    io.use(async (socket, next) => {
+        try {
+            const rawToken = readCookie(socket.handshake.headers.cookie, SESSION_COOKIE_NAME);
+            if (!rawToken) return next(new Error("Authentication required"));
+            const session = await validateSession(rawToken);
+            if (!session) return next(new Error("Invalid or expired session"));
+
+            socket.data.auth = {
+                rawToken,
+                userId: session.userId,
+                sessionId: session.id,
+                username: session.username,
+            };
+            return next();
+        } catch (error) {
+            console.error("Socket authentication failed:", error.message);
+            return next(new Error("Authentication could not be verified"));
+        }
+    });
 
     io.on("connection", (socket) => {
-        console.log("A user connected:", socket.id);
+        registerSocket(socket);
+        socket.join(roomForUser(socket.data.auth.userId));
 
-        socket.on("send_message", (data, acknowledge) => {
-            const clientMessageId = data?.clientMessageId;
-
-            // Validate the incoming message
-            if (
-                typeof clientMessageId !== "string" ||
-                !clientMessageId.trim() ||
-                !Number.isInteger(data?.chatId) ||
-                typeof data?.text !== "string" ||
-                !data.text.trim()
-            ) {
-                acknowledge?.({
-                    ok: false,
-                    error: "Invalid message data",
-                });
-
-                return;
-            }
-
-            // Scope the ID to this connection for our current demo
-            const idempotencyKey = `${socket.id}:${clientMessageId}`;
-
-            const messageData = {
-                chatId: data.chatId,
-                text: data.text.trim(),
-            };
-
-            // Check whether this message was already processed
-            const existingMessage = processedMessages.get(idempotencyKey);
-
-            if (existingMessage) {
-                // Don't allow the same ID to represent different content
-                if (
-                    existingMessage.chatId !== messageData.chatId ||
-                    existingMessage.text !== messageData.text
-                ) {
-                    acknowledge?.({
-                        ok: false,
-                        error: "Message ID reused with different content",
-                    });
-
-                    return;
+        // Revalidate every incoming event and periodically while the socket is idle.
+        socket.use(async (_packet, next) => {
+            try {
+                const session = await validateSession(socket.data.auth.rawToken);
+                if (!session || session.id !== socket.data.auth.sessionId) {
+                    socket.disconnect(true);
+                    return next(new Error("Session is no longer valid"));
                 }
-
-                console.log("Duplicate message detected:", clientMessageId);
-
-                // Return the original result without broadcasting again
-                acknowledge?.({
-                    ...existingMessage.acknowledgement,
-                    duplicate: true,
-                });
-
-                return;
+                return next();
+            } catch {
+                socket.disconnect(true);
+                return next(new Error("Session validation failed"));
             }
-
-            // Create the message
-            const message = {
-                id: randomUUID(),
-                clientMessageId,
-                chatId: messageData.chatId,
-                text: messageData.text,
-                sentAt: new Date().toISOString(),
-                senderSocketId: socket.id,
-            };
-
-            const acknowledgement = {
-                ok: true,
-                messageId: message.id,
-                message: "Message accepted by server",
-            };
-
-            // Record it before broadcasting
-            processedMessages.set(idempotencyKey, {
-                chatId: message.chatId,
-                text: message.text,
-                acknowledgement,
-                message,
-                senderSocketId: socket.id,
-            });
-
-            console.log("Message accepted:", message.id);
-
-            io.emit("receive_message", message);
-
-            acknowledge?.(acknowledgement);
         });
 
-        socket.on("message_delivered", (data) => {
-            const messageId = data?.messageId;
-
-            if (typeof messageId !== "string") {
-                return;
+        const sessionCheck = setInterval(async () => {
+            try {
+                const session = await validateSession(socket.data.auth.rawToken);
+                if (!session || session.id !== socket.data.auth.sessionId) socket.disconnect(true);
+            } catch {
+                socket.disconnect(true);
             }
+        }, SESSION_RECHECK_INTERVAL_MS);
+        sessionCheck.unref?.();
 
-            // Find the original message
-            const record = [...processedMessages.values()].find(
-                item => item.message.id === messageId
-            );
-
-            if (!record) {
-                return;
+        socket.on("join_conversation", async (data, callback) => {
+            try {
+                const conversationId = data?.conversationId;
+                if (typeof conversationId !== "string" || !UUID_PATTERN.test(conversationId)) {
+                    return acknowledge(callback, { ok: false, code: "VALIDATION_ERROR", error: "A valid conversationId is required" });
+                }
+                const allowed = await assertConversationMembership(socket.data.auth.userId, conversationId);
+                if (!allowed) return acknowledge(callback, { ok: false, code: "NOT_A_PARTICIPANT", error: "Conversation not found" });
+                await socket.join(roomForConversation(conversationId));
+                // Recheck after joining to close the membership-removal race.
+                const stillAllowed = await assertConversationMembership(socket.data.auth.userId, conversationId);
+                if (!stillAllowed) {
+                    await socket.leave(roomForConversation(conversationId));
+                    return acknowledge(callback, { ok: false, code: "NOT_A_PARTICIPANT", error: "Conversation not found" });
+                }
+                return acknowledge(callback, { ok: true, conversationId });
+            } catch (error) {
+                return acknowledge(callback, safeSocketError(error));
             }
+        });
 
-            // A sender cannot acknowledge their own message as received
-            if (record.senderSocketId === socket.id) {
-                return;
+        socket.on("leave_conversation", async (data, callback) => {
+            const conversationId = data?.conversationId;
+            if (typeof conversationId !== "string" || !UUID_PATTERN.test(conversationId)) {
+                return acknowledge(callback, { ok: false, code: "VALIDATION_ERROR", error: "A valid conversationId is required" });
             }
+            await socket.leave(roomForConversation(conversationId));
+            return acknowledge(callback, { ok: true, conversationId });
+        });
 
-            console.log("Message delivered:", messageId);
+        socket.on("send_message", async (data, callback) => {
+            try {
+                const conversationId = data?.conversationId;
+                if (typeof conversationId !== "string" || !UUID_PATTERN.test(conversationId)) {
+                    return acknowledge(callback, { ok: false, code: "VALIDATION_ERROR", error: "A valid conversationId is required" });
+                }
+                if (!socket.rooms.has(roomForConversation(conversationId))) {
+                    return acknowledge(callback, { ok: false, code: "JOIN_REQUIRED", error: "Join this conversation before sending messages" });
+                }
+                if (typeof data?.clientMessageId !== "string" || !UUID_PATTERN.test(data.clientMessageId)) {
+                    return acknowledge(callback, { ok: false, code: "VALIDATION_ERROR", error: "clientMessageId is required" });
+                }
+                if (typeof data?.content !== "string") {
+                    return acknowledge(callback, { ok: false, code: "VALIDATION_ERROR", error: "content is required" });
+                }
 
-            // Notify the original sender
-            io.to(record.senderSocketId).emit("message_delivery_receipt", {
-                messageId,
-                deliveredAt: new Date().toISOString(),
-            });
+                const result = await sendMessage(socket.data.auth.userId, {
+                    conversationId,
+                    clientMessageId: data.clientMessageId,
+                    content: data.content.trim(),
+                });
+
+                if (!result.duplicate) {
+                    io.to(roomForConversation(conversationId)).emit("new_message", result.message);
+                }
+                return acknowledge(callback, {
+                    ok: true,
+                    duplicate: result.duplicate,
+                    message: result.message,
+                });
+            } catch (error) {
+                return acknowledge(callback, safeSocketError(error));
+            }
+        });
+
+        socket.on("message_delivered", async (data, callback) => {
+            try {
+                const conversationId = data?.conversationId;
+                const messageId = data?.messageId;
+                if (typeof conversationId !== "string" || !UUID_PATTERN.test(conversationId) || typeof messageId !== "string" || !UUID_PATTERN.test(messageId)) {
+                    return acknowledge(callback, { ok: false, code: "VALIDATION_ERROR", error: "conversationId and messageId are required" });
+                }
+                if (!socket.rooms.has(roomForConversation(conversationId))) {
+                    return acknowledge(callback, { ok: false, code: "JOIN_REQUIRED", error: "Join this conversation first" });
+                }
+                const receipt = await markMessageDelivered(socket.data.auth.userId, conversationId, messageId);
+                io.to(roomForUser(receipt.sender_id)).emit("message_receipt_updated", {
+                    conversationId,
+                    messageId: receipt.message_id,
+                    userId: receipt.user_id,
+                    deliveredAt: receipt.delivered_at,
+                    readAt: receipt.read_at,
+                });
+                return acknowledge(callback, { ok: true, deliveredAt: receipt.delivered_at });
+            } catch (error) {
+                return acknowledge(callback, safeSocketError(error));
+            }
+        });
+
+        socket.on("mark_read", async (data, callback) => {
+            try {
+                const conversationId = data?.conversationId;
+                const messageId = data?.messageId;
+                if (typeof conversationId !== "string" || !UUID_PATTERN.test(conversationId) || typeof messageId !== "string" || !UUID_PATTERN.test(messageId)) {
+                    return acknowledge(callback, { ok: false, code: "VALIDATION_ERROR", error: "conversationId and messageId are required" });
+                }
+                if (!socket.rooms.has(roomForConversation(conversationId))) {
+                    return acknowledge(callback, { ok: false, code: "JOIN_REQUIRED", error: "Join this conversation first" });
+                }
+                const result = await markConversationRead(socket.data.auth.userId, conversationId, messageId);
+                io.to(roomForConversation(conversationId)).emit("conversation_read", result);
+                return acknowledge(callback, { ok: true, data: result });
+            } catch (error) {
+                return acknowledge(callback, safeSocketError(error));
+            }
         });
 
         socket.on("disconnect", () => {
-            console.log("A user disconnected:", socket.id);
+            clearInterval(sessionCheck);
+            unregisterSocket(socket);
         });
     });
 }
-
-export default initializeSocket;
