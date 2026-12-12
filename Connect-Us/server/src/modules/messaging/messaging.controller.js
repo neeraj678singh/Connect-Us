@@ -27,6 +27,8 @@ import {
 } from "./messaging.service.js";
 
 import { emitToUser } from "../../sockets/socket.registry.js";
+import { getParticipantIds, notifyConversationUpdated } from "./messaging.events.js";
+import { endCallsForConversation, removeFromCalls } from "../../sockets/calls.js";
 
 function parseOrRespond(schema, value, res) {
     const parsed = schema.safeParse(value);
@@ -229,6 +231,8 @@ export async function patchGroupName(req, res, next) {
             body.name
         );
 
+        await notifyConversationUpdated(id);
+
         return res.json({
             success: true,
             data: { conversation: result },
@@ -261,6 +265,8 @@ export async function postGroupMember(req, res, next) {
             body.userId
         );
 
+        await notifyConversationUpdated(id);
+
         return res.status(201).json({
             success: true,
             data: result,
@@ -292,6 +298,9 @@ export async function deleteGroupMember(req, res, next) {
             id,
             targetId
         );
+
+        removeFromCalls(targetId, id);
+        await notifyConversationUpdated(id, [targetId]);
 
         return res.json({
             success: true,
@@ -332,6 +341,8 @@ export async function patchGroupMemberRole(req, res, next) {
             body.role
         );
 
+        await notifyConversationUpdated(id);
+
         return res.json({
             success: true,
             data: result,
@@ -364,6 +375,8 @@ export async function postTransferOwnership(req, res, next) {
             body.userId
         );
 
+        await notifyConversationUpdated(id);
+
         return res.json({
             success: true,
             data: result,
@@ -386,6 +399,9 @@ export async function postLeaveGroup(req, res, next) {
 
         const result = await leaveGroup(req.user.id, id);
 
+        removeFromCalls(req.user.id, id);
+        await notifyConversationUpdated(id, [req.user.id]);
+
         return res.json({
             success: true,
             data: result,
@@ -406,7 +422,12 @@ export async function deleteGroupConversation(req, res, next) {
 
         if (!id) return;
 
+        const memberIds = await getParticipantIds(id);
         const result = await deleteGroup(req.user.id, id);
+        endCallsForConversation(id);
+        for (const memberId of memberIds) {
+            emitToUser(memberId, "conversation_updated", { conversationId: id });
+        }
 
         return res.json({
             success: true,

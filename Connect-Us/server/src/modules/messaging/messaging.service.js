@@ -206,6 +206,7 @@ export async function listConversations(userId) {
             lm.sender_id AS last_message_sender_id,
             lm.sender_username AS last_message_sender_username,
             lm.content AS last_message_content,
+            lm.message_type AS last_message_type,
             lm.created_at AS last_message_created_at,
             lm.deleted_at AS last_message_deleted_at,
             COALESCE(unread.unread_count, 0)::integer AS unread_count
@@ -226,7 +227,7 @@ export async function listConversations(userId) {
          LEFT JOIN LATERAL (
             SELECT m.id, m.sender_id, u.username AS sender_username,
                    CASE WHEN m.deleted_at IS NULL THEN m.content ELSE NULL END AS content,
-                   m.created_at, m.deleted_at
+                   m.created_at, m.deleted_at, m.message_type
             FROM messages m
             JOIN users u ON u.id = m.sender_id
             WHERE m.conversation_id = c.id
@@ -281,8 +282,12 @@ export async function getConversationMessages(userId, conversationId, { limit = 
             m.deleted_at,
             COALESCE(r.receipts, '[]'::jsonb) AS receipts,
             own.delivered_at AS my_delivered_at,
-            own.read_at AS my_read_at
+            own.read_at AS my_read_at,
+            CASE WHEN a.message_id IS NULL OR m.deleted_at IS NOT NULL THEN NULL
+                 ELSE jsonb_build_object('name', a.original_name, 'mimeType', a.mime_type, 'size', a.size_bytes)
+            END AS attachment
          FROM messages m
+         LEFT JOIN message_attachments a ON a.message_id = m.id
          JOIN users u ON u.id = m.sender_id
          LEFT JOIN LATERAL (
             SELECT jsonb_agg(jsonb_build_object(
@@ -309,7 +314,8 @@ export async function sendMessage(userId, input) {
     assertUuid(userId, "userId");
     assertUuid(input?.conversationId, "conversationId");
     assertUuid(input?.clientMessageId, "clientMessageId");
-    if (typeof input?.content !== "string" || !input.content.trim() || input.content.trim().length > 10000) {
+    const attachment = input?.attachment ?? null;
+    if (typeof input?.content !== "string" || (!attachment && !input.content.trim()) || input.content.trim().length > 10000) {
         throw new MessagingError("Message content must contain 1 to 10000 characters", 400, "VALIDATION_ERROR");
     }
     input = { ...input, content: input.content.trim() };
@@ -320,11 +326,11 @@ export async function sendMessage(userId, input) {
             const inserted = await client.query(
                 `INSERT INTO messages (
                     conversation_id, sender_id, client_message_id, message_type, content
-                 ) VALUES ($1, $2, $3, 'text', $4)
+                 ) VALUES ($1, $2, $3, $5, $4)
                  ON CONFLICT (conversation_id, sender_id, client_message_id) DO NOTHING
                  RETURNING id, conversation_id, sender_id, client_message_id,
                            message_type, content, created_at, edited_at, deleted_at`,
-                [input.conversationId, userId, input.clientMessageId, input.content],
+                [input.conversationId, userId, input.clientMessageId, input.content, attachment?.messageType ?? "text"],
             );
 
             let message = inserted.rows[0];
@@ -344,6 +350,13 @@ export async function sendMessage(userId, input) {
                 }
                 duplicate = true;
             } else {
+                if (attachment) {
+                    await client.query(
+                        `INSERT INTO message_attachments (message_id, storage_key, original_name, mime_type, size_bytes)
+                         VALUES ($1, $2, $3, $4, $5)`,
+                        [message.id, attachment.storageKey, attachment.name, attachment.mimeType, attachment.size],
+                    );
+                }
                 await client.query(
                     `INSERT INTO message_receipts (message_id, user_id)
                      SELECT $1, cp.user_id
@@ -361,12 +374,19 @@ export async function sendMessage(userId, input) {
                 [userId],
             );
 
+            const stored = await client.query(
+                `SELECT original_name AS name, mime_type AS "mimeType", size_bytes::integer AS size
+                 FROM message_attachments WHERE message_id = $1`,
+                [message.id],
+            );
+
             return {
                 duplicate,
                 message: {
                     ...message,
                     sender_username: sender.rows[0].username,
                     sender_display_name: sender.rows[0].display_name,
+                    attachment: stored.rows[0] ?? null,
                 },
             };
         });

@@ -1,4 +1,4 @@
-import { apiRequest } from "./api.js";
+import { API_BASE_URL, apiRequest } from "./api.js";
 
 function csrfHeaders(csrfToken) {
   return { "X-CSRF-Token": csrfToken };
@@ -104,4 +104,23 @@ export function deleteGroup(conversationId, csrfToken) {
 export function searchUsers(query) {
   const params = new URLSearchParams({ q: query });
   return apiRequest(`/users/search?${params.toString()}`, { method: "GET" });
+}
+
+export const MAX_UPLOAD_MB = 25;
+
+export function attachmentUrl(conversationId, messageId) {
+  return `${API_BASE_URL}/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/attachment`;
+}
+
+export function uploadAttachment(conversationId, file, { clientMessageId, caption }, csrfToken) {
+  const meta = { clientMessageId, caption, name: file.name.slice(-200) };
+  return apiRequest(`/conversations/${encodeURIComponent(conversationId)}/attachments`, {
+    method: "POST",
+    headers: {
+      ...csrfHeaders(csrfToken),
+      "Content-Type": "application/octet-stream",
+      "X-File-Meta": encodeURIComponent(JSON.stringify(meta)),
+    },
+    body: file,
+  });
 }

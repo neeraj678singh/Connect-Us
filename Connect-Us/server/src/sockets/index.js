@@ -7,6 +7,8 @@ import {
     markConversationRead,
 } from "../modules/messaging/messaging.service.js";
 import { registerSocket, unregisterSocket } from "./socket.registry.js";
+import { registerCallHandlers } from "./calls.js";
+import { broadcastMessage } from "../modules/messaging/messaging.events.js";
 
 const SESSION_RECHECK_INTERVAL_MS = 30_000;
 
@@ -96,6 +98,8 @@ export default function initializeSocket(io) {
         }, SESSION_RECHECK_INTERVAL_MS);
         sessionCheck.unref?.();
 
+        registerCallHandlers(socket);
+
         socket.on("join_conversation", async (data, callback) => {
             try {
                 const conversationId = data?.conversationId;
@@ -149,7 +153,7 @@ export default function initializeSocket(io) {
                 });
 
                 if (!result.duplicate) {
-                    io.to(roomForConversation(conversationId)).emit("new_message", result.message);
+                    await broadcastMessage(result.message);
                 }
                 return acknowledge(callback, {
                     ok: true,
@@ -167,9 +171,6 @@ export default function initializeSocket(io) {
                 const messageId = data?.messageId;
                 if (typeof conversationId !== "string" || !UUID_PATTERN.test(conversationId) || typeof messageId !== "string" || !UUID_PATTERN.test(messageId)) {
                     return acknowledge(callback, { ok: false, code: "VALIDATION_ERROR", error: "conversationId and messageId are required" });
-                }
-                if (!socket.rooms.has(roomForConversation(conversationId))) {
-                    return acknowledge(callback, { ok: false, code: "JOIN_REQUIRED", error: "Join this conversation first" });
                 }
                 const receipt = await markMessageDelivered(socket.data.auth.userId, conversationId, messageId);
                 io.to(roomForUser(receipt.sender_id)).emit("message_receipt_updated", {

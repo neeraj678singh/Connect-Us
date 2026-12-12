@@ -3,11 +3,14 @@ import {
   ArrowLeft,
   LogOut,
   MessageCircle,
+  Paperclip,
+  Phone,
   Plus,
   Search,
   Send,
   UserPlus,
   Users,
+  Video,
   X,
 } from "lucide-react";
 import { useAuth } from "./context/AuthContext.jsx";
@@ -27,7 +30,12 @@ import {
   searchUsers,
   setGroupMemberRole,
   transferGroupOwnership,
+  uploadAttachment,
+  MAX_UPLOAD_MB,
 } from "./services/messaging.service.js";
+import Attachment from "./components/Attachment.jsx";
+import CallOverlay from "./components/CallOverlay.jsx";
+import { useCall } from "./hooks/useCall.js";
 import "./App.css";
 
 const AVATAR_COLORS = ["#1677c8", "#c0528b", "#23856a", "#8b5cf6", "#b7791f"];
@@ -63,6 +71,13 @@ function formatMessageTime(value) {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+const ATTACHMENT_LABELS = { image: "Photo", video: "Video", audio: "Audio", file: "Document" };
+
+function previewText(content, type, deleted) {
+  if (deleted) return "Message deleted";
+  return content || ATTACHMENT_LABELS[type] || "";
+}
+
 function normalizeConversation(row, currentUserId) {
   const participants = Array.isArray(row.participants) ? row.participants : [];
   const otherParticipants = participants.filter((participant) => participant.userId !== currentUserId);
@@ -81,7 +96,9 @@ function normalizeConversation(row, currentUserId) {
     color: getColor(isGroup ? row.id : otherParticipants[0]?.username || displayName),
     participants,
     myRole: row.my_role,
-    lastMessage: row.last_message_content || (row.last_message_id ? "Message deleted" : "No messages yet"),
+    lastMessage: row.last_message_id
+      ? previewText(row.last_message_content, row.last_message_type, row.last_message_content === null)
+      : "No messages yet",
     lastMessageAt: row.last_message_created_at,
     lastMessageSenderId: row.last_message_sender_id,
     unreadCount: Number(row.unread_count || 0),
@@ -95,6 +112,9 @@ function normalizeMessage(row, currentUserId) {
     senderId: row.sender_id,
     sender: row.sender_id === currentUserId ? "me" : "them",
     text: row.content ?? "This message was deleted",
+    type: row.message_type,
+    attachment: row.attachment || null,
+    senderName: row.sender_display_name || row.sender_username,
     createdAt: row.created_at,
     time: formatMessageTime(row.created_at),
     deleted: Boolean(row.deleted_at),
@@ -125,6 +145,8 @@ function App() {
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [newChatError, setNewChatError] = useState("");
   const messagesEndRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const calls = useCall(Boolean(user));
   const activeIdRef = useRef(activeId);
   const joinedConversationIdRef = useRef(null);
   const csrfTokenRef = useRef(csrfToken);
@@ -279,7 +301,7 @@ function App() {
         if (conversation.id !== data.conversation_id) return conversation;
         return {
           ...conversation,
-          lastMessage: data.content ?? "This message was deleted",
+          lastMessage: previewText(data.content, data.message_type, Boolean(data.deleted_at)),
           lastMessageAt: data.created_at,
           lastMessageSenderId: data.sender_id,
         };
@@ -647,6 +669,41 @@ function App() {
     }
   }
 
+  async function handleSendFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !activeConversation || sending) return;
+    if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
+      setPageError(`Files can be up to ${MAX_UPLOAD_MB} MB.`);
+      return;
+    }
+
+    setSending(true);
+    setPageError("");
+    const conversationId = activeConversation.id;
+    try {
+      // Whatever is typed in the box goes along as the caption.
+      const response = await uploadAttachment(
+        conversationId,
+        file,
+        { clientMessageId: crypto.randomUUID(), caption: message.trim().slice(0, 1000) },
+        csrfToken,
+      );
+      const saved = normalizeMessage(response.data.message, user.id);
+      setMessage("");
+      setMessages((previous) => (
+        activeIdRef.current !== conversationId || previous.some((item) => item.id === saved.id)
+          ? previous
+          : [...previous, saved]
+      ));
+      await refreshConversations();
+    } catch (error) {
+      setPageError(error.message || "The file could not be sent.");
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function handleLogout() {
     try {
       if (activeId && socket.connected) {
@@ -783,6 +840,24 @@ function App() {
                     : `${activeConversation.participants.length} participants`}
                 </span>
               </div>
+              <button
+                className="icon-button"
+                aria-label="Start voice call"
+                title="Voice call"
+                disabled={!socketConnected || Boolean(calls.call)}
+                onClick={() => calls.startCall(activeConversation.id, "audio")}
+              >
+                <Phone size={20} />
+              </button>
+              <button
+                className="icon-button"
+                aria-label="Start video call"
+                title="Video call"
+                disabled={!socketConnected || Boolean(calls.call)}
+                onClick={() => calls.startCall(activeConversation.id, "video")}
+              >
+                <Video size={21} />
+              </button>
               {activeConversation.type === "group" && (
                 <button
                   className="icon-button"
@@ -798,6 +873,20 @@ function App() {
                 </button>
               )}
             </header>
+            {!calls.call && calls.activeCalls[activeConversation.id] && (
+              <div className="call-banner">
+                <span>
+                  {calls.activeCalls[activeConversation.id].media === "video" ? "Video" : "Voice"} call in progress
+                </span>
+                <button
+                  type="button"
+                  className="call-button accept"
+                  onClick={() => calls.joinCall(calls.activeCalls[activeConversation.id])}
+                >
+                  Join
+                </button>
+              </div>
+            )}
             {groupPanelOpen && activeConversation.type === "group" && (
               <section className="group-panel">
                 <h3>Group settings</h3>
@@ -956,7 +1045,13 @@ function App() {
                   className={`message-row ${item.sender === "me" ? "sent" : "received"}`}
                 >
                   <div className="message-bubble">
-                    <p>{item.text}</p>
+                    {activeConversation.type === "group" && item.sender !== "me" && (
+                      <span className="sender-name" style={{ color: getColor(item.senderId) }}>{item.senderName}</span>
+                    )}
+                    {item.attachment && !item.deleted && (
+                      <Attachment conversationId={item.conversationId} messageId={item.id} file={item.attachment} />
+                    )}
+                    {item.text && <p>{item.text}</p>}
                     <span>{item.time}</span>
                   </div>
                 </div>
@@ -966,6 +1061,18 @@ function App() {
 
             {pageError && <p className="page-error">{pageError}</p>}
             <form className="message-form" onSubmit={handleSendMessage}>
+              <input ref={fileInputRef} type="file" hidden onChange={handleSendFile}
+                accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv,.zip" />
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Attach file"
+                title="Attach a file"
+                disabled={sending || !socketConnected}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Paperclip size={19} />
+              </button>
               <input
                 value={message}
                 onChange={(event) => setMessage(event.target.value)}
@@ -993,6 +1100,8 @@ function App() {
           </div>
         )}
       </main>
+
+      <CallOverlay calls={calls} conversations={conversations} />
 
       {newChatOpen && (
         <div

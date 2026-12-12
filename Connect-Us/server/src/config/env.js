@@ -24,6 +24,16 @@ const env = {
   nodeEnv: process.env.NODE_ENV || "development",
   cookieSameSite: (process.env.COOKIE_SAMESITE || "lax").toLowerCase(),
 
+  // File uploads
+  uploadDir: process.env.UPLOAD_DIR || "uploads",
+  maxUploadBytes: (Number(process.env.MAX_UPLOAD_MB) || 25) * 1024 * 1024,
+
+  // WebRTC calls. ICE_SERVERS is a JSON array; add a TURN server for production.
+  iceServers: process.env.ICE_SERVERS
+    ? JSON.parse(process.env.ICE_SERVERS)
+    : [{ urls: "stun:stun.l.google.com:19302" }],
+  maxCallParticipants: Number(process.env.MAX_CALL_PARTICIPANTS) || 6,
+
   // CSRF configuration
   csrfSecret: process.env.CSRF_SECRET,
 };

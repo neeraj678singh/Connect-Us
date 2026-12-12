@@ -14,6 +14,7 @@ import {
     postLeaveGroup,
     deleteGroupConversation,
 } from "./messaging.controller.js";
+import { getAttachment, postAttachment } from "../media/media.controller.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -23,6 +24,8 @@ router.post("/direct", postDirectConversation);
 router.post("/groups", postGroupConversation);
 router.get("/:conversationId/messages", getMessages);
 router.post("/:conversationId/read", postRead);
+router.post("/:conversationId/attachments", postAttachment);
+router.get("/:conversationId/messages/:messageId/attachment", getAttachment);
 router.patch("/:conversationId", patchGroupName);
 router.post("/:conversationId/members", postGroupMember);
 router.delete("/:conversationId/members/:userId", deleteGroupMember);
