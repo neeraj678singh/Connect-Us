@@ -1,0 +1,108 @@
+:root,
+[data-theme="light"] {
+  --bg-app: #f6f7f9;
+  --bg-sidebar: #ffffff;
+  --bg-panel: #eef2f5;
+  --bg-elevated: #ffffff;
+  --bg-hover: #f1f5f9;
+  --border-color: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  --text-main: #0f172a;
+  --text-muted: #5b687a;
+  --text-faint: #8a96a8;
+
+  --primary: #0f766e;
+  --primary-hover: #115e59;
+  --primary-soft: rgba(15, 118, 110, 0.11);
+  --primary-ring: rgba(15, 118, 110, 0.22);
+  --on-primary: #ffffff;
+
+  --bubble-received: #ffffff;
+  --bubble-received-border: #e6ecf2;
+  --dot-pattern: rgba(15, 23, 42, 0.06);
+
+  --danger: #c62828;
+  --danger-soft: rgba(198, 40, 40, 0.1);
+  --success: #15803d;
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 6px 18px -4px rgba(15, 23, 42, 0.08), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 20px 38px -12px rgba(15, 23, 42, 0.18);
+}
+
+[data-theme="dark"] {
+  --bg-app: #0c1015;
+  --bg-sidebar: #12171f;
+  --bg-panel: #0f141c;
+  --bg-elevated: #18202c;
+  --bg-hover: #1e2837;
+  --border-color: #242f3f;
+  --border-strong: #334155;
+
+  --text-main: #eef2f7;
+  --text-muted: #94a3b8;
+  --text-faint: #64748b;
+
+  --primary: #2dd4bf;
+  --primary-hover: #14b8a6;
+  --primary-soft: rgba(45, 212, 191, 0.14);
+  --primary-ring: rgba(45, 212, 191, 0.25);
+  --on-primary: #06201d;
+
+  --bubble-received: #18202c;
+  --bubble-received-border: #253041;
+  --dot-pattern: rgba(226, 232, 240, 0.045);
+
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+  --success: #4ade80;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 22px -6px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 24px 48px -14px rgba(0, 0, 0, 0.7);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg-app);
+  color: var(--text-main);
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

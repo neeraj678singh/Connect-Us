@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Check,
+  CheckCheck,
   LogOut,
   MessageCircle,
+  Moon,
   Paperclip,
   Phone,
   Plus,
   Search,
   Send,
+  Sun,
   UserPlus,
   Users,
   Video,
@@ -38,7 +42,13 @@ import CallOverlay from "./components/CallOverlay.jsx";
 import { useCall } from "./hooks/useCall.js";
 import "./App.css";
 
-const AVATAR_COLORS = ["#1677c8", "#c0528b", "#23856a", "#8b5cf6", "#b7791f"];
+const AVATAR_COLORS = ["#0f766e", "#1d4ed8", "#7c3aed", "#be185d", "#b45309"];
+
+function getInitialTheme() {
+  const saved = window.localStorage.getItem("connectus-theme");
+  if (saved === "light" || saved === "dark") return saved;
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
 
 function getInitial(value) {
   return (value || "?").trim().charAt(0).toUpperCase() || "?";
@@ -86,7 +96,6 @@ function normalizeConversation(row, currentUserId) {
     ? row.name || "Group conversation"
     : otherParticipants[0]?.displayName || otherParticipants[0]?.username || "Unknown user";
   const username = isGroup ? "" : otherParticipants[0]?.username || "";
-
   return {
     id: row.id,
     type: row.type,
@@ -124,8 +133,16 @@ function normalizeMessage(row, currentUserId) {
   };
 }
 
+function getReceiptState(receipts) {
+  if (!Array.isArray(receipts) || receipts.length === 0) return "sent";
+  if (receipts.some((r) => Boolean(r.readAt))) return "read";
+  if (receipts.some((r) => Boolean(r.deliveredAt))) return "delivered";
+  return "sent";
+}
+
 function App() {
   const { user, authLoading, authError, checkSession, logout, csrfToken } = useAuth();
+  const [theme, setTheme] = useState(getInitialTheme);
   const [backendStatus, setBackendStatus] = useState("connecting");
   const [socketConnected, setSocketConnected] = useState(false);
   const [conversations, setConversations] = useState([]);
@@ -138,24 +155,48 @@ function App() {
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [pageError, setPageError] = useState("");
   const [sending, setSending] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [userSearch, setUserSearch] = useState("");
   const [userResults, setUserResults] = useState([]);
   const [searchingUsers, setSearchingUsers] = useState(false);
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [newChatError, setNewChatError] = useState("");
+
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
+  const dragDepthRef = useRef(0);
   const calls = useCall(Boolean(user));
   const activeIdRef = useRef(activeId);
   const joinedConversationIdRef = useRef(null);
   const csrfTokenRef = useRef(csrfToken);
+
   const [composerMode, setComposerMode] = useState("direct");
   const [groupName, setGroupName] = useState("");
   const [groupMembers, setGroupMembers] = useState([]);
   const [groupPanelOpen, setGroupPanelOpen] = useState(false);
   const [groupActionError, setGroupActionError] = useState("");
   const [renameValue, setRenameValue] = useState("");
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem("connectus-theme", theme);
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  }, []);
+
+  useEffect(() => {
+    function handleKeyDown(event) {
+      if (event.key !== "Escape") return;
+      if (newChatOpen) setNewChatOpen(false);
+      else if (groupPanelOpen) setGroupPanelOpen(false);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [newChatOpen, groupPanelOpen]);
 
   useEffect(() => {
     activeIdRef.current = activeId;
@@ -185,16 +226,10 @@ function App() {
 
   useEffect(() => {
     if (user) return;
-
-    // Clear the previous account's selected conversation.
     activeIdRef.current = null;
     setActiveId(null);
-
-    // Clear the previous conversation's message state.
     setMessages([]);
     setLoadingMessages(false);
-
-    // Return the message panel to its initial state.
     setMessage("");
     setMobileChatOpen(false);
     setPageError("");
@@ -207,21 +242,16 @@ function App() {
 
   const mergeConversationMessages = useCallback((conversationId, rows) => {
     const loaded = rows.map((row) => normalizeMessage(row, user.id));
-
     setMessages((previous) => {
       if (activeIdRef.current !== conversationId) return previous;
-
       const combined = new Map(loaded.map((item) => [item.id, item]));
-
       for (const item of previous) {
         if (item.conversationId === conversationId) {
           combined.set(item.id, item);
         }
       }
-
       return [...combined.values()].sort(
-        (first, second) =>
-          new Date(first.createdAt) - new Date(second.createdAt),
+        (first, second) => new Date(first.createdAt) - new Date(second.createdAt),
       );
     });
   }, [user]);
@@ -257,11 +287,10 @@ function App() {
 
   useEffect(() => {
     if (!user) return undefined;
-
     let mounted = true;
     async function checkBackend() {
       try {
-                const response = await fetch(`${import.meta.env.VITE_API_URL || "http://localhost:3000/api"}/health`, {
+        const response = await fetch(`${import.meta.env.VITE_API_URL || "http://localhost:3000/api"}/health`, {
           credentials: "include",
         });
         if (!response.ok) throw new Error("Backend unavailable");
@@ -270,33 +299,27 @@ function App() {
         if (mounted) setBackendStatus("disconnected");
       }
     }
-
     checkBackend();
     refreshConversations();
 
     function handleConnect() {
       setSocketConnected(true);
     }
-
     function handleDisconnect() {
       setSocketConnected(false);
       clearJoinedRoom();
     }
-
     function handleConversationUpdated() {
       refreshConversations();
     }
-
     function handleNewMessage(data) {
       if (!data?.id || !data?.conversation_id) return;
-
       const incoming = normalizeMessage(data, user.id);
       setMessages((previous) => {
         if (activeIdRef.current !== data.conversation_id) return previous;
         if (previous.some((item) => item.id === incoming.id)) return previous;
         return [...previous, incoming];
       });
-
       setConversations((previous) => previous.map((conversation) => {
         if (conversation.id !== data.conversation_id) return conversation;
         return {
@@ -306,13 +329,9 @@ function App() {
           lastMessageSenderId: data.sender_id,
         };
       }));
-
       if (data.sender_id !== user.id && activeIdRef.current !== data.conversation_id) {
-        // The server's unread_count is authoritative. Do not increment it
-        // optimistically: the HTTP refresh may already include this message.
         refreshConversations();
       }
-
       if (data.sender_id !== user.id) {
         socket.emit("message_delivered", {
           conversationId: data.conversation_id,
@@ -320,7 +339,6 @@ function App() {
         }, (result) => {
           if (result && !result.ok) console.error("Delivery receipt failed:", result.error);
         });
-
         if (activeIdRef.current === data.conversation_id) {
           (async () => {
             let result = await emitWithAck("mark_read", {
@@ -358,16 +376,15 @@ function App() {
         }
       }
     }
-
     function handleReceiptUpdated(data) {
       if (data?.conversationId !== activeIdRef.current) return;
       setMessages((previous) => previous.map((item) => item.id === data.messageId
         ? {
-            ...item,
-            receipts: item.receipts.map((receipt) => receipt.userId === data.userId
-              ? { ...receipt, deliveredAt: data.deliveredAt, readAt: data.readAt }
-              : receipt),
-          }
+          ...item,
+          receipts: item.receipts.map((receipt) => receipt.userId === data.userId
+            ? { ...receipt, deliveredAt: data.deliveredAt, readAt: data.readAt }
+            : receipt),
+        }
         : item,
       ));
     }
@@ -395,18 +412,14 @@ function App() {
       clearJoinedRoom();
       return undefined;
     }
-
     let cancelled = false;
     const conversationId = activeId;
-
     async function joinActiveRoom() {
       if (!socketConnected || !socket.connected) return;
       const joined = await joinConversationRoom(conversationId);
       if (cancelled || !joined) return;
     }
-
     joinActiveRoom();
-
     return () => {
       cancelled = true;
       if (socket.connected && joinedConversationIdRef.current === conversationId) {
@@ -422,26 +435,21 @@ function App() {
       setLoadingMessages(false);
       return undefined;
     }
-
     let cancelled = false;
     setMessages([]);
     setLoadingMessages(true);
     setPageError("");
-
     async function loadConversation() {
       try {
         const response = await getConversationMessages(activeId);
         if (cancelled) return;
-
         const rows = response?.data?.messages || [];
         mergeConversationMessages(activeId, rows);
-
         const inRoom = joinedConversationIdRef.current === activeId && socket.connected;
         if (inRoom) {
           const undelivered = rows.filter(
             (row) => row.sender_id !== user.id && !row.my_delivered_at,
           );
-
           for (const row of undelivered) {
             socket.emit("message_delivered", {
               conversationId: activeId,
@@ -453,13 +461,10 @@ function App() {
             });
           }
         }
-
         const loaded = rows.map((row) => normalizeMessage(row, user.id));
         const watermark = loaded.length ? loaded[loaded.length - 1] : null;
-
         if (watermark) {
           let readSucceeded = false;
-
           if (joinedConversationIdRef.current === activeId && socket.connected) {
             const readResult = await emitWithAck("mark_read", {
               conversationId: activeId,
@@ -467,7 +472,6 @@ function App() {
             });
             readSucceeded = Boolean(readResult?.ok);
           }
-
           if (!readSucceeded) {
             const readResponse = await markConversationRead(
               activeId,
@@ -476,7 +480,6 @@ function App() {
             );
             readSucceeded = Boolean(readResponse?.success);
           }
-
           if (cancelled) return;
           if (readSucceeded) {
             setConversations((previous) => previous.map((conversation) =>
@@ -494,9 +497,7 @@ function App() {
         if (!cancelled) setLoadingMessages(false);
       }
     }
-
     loadConversation();
-
     return () => {
       cancelled = true;
     };
@@ -513,7 +514,6 @@ function App() {
       setSearchingUsers(false);
       return undefined;
     }
-
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       setSearchingUsers(true);
@@ -530,12 +530,19 @@ function App() {
         if (!cancelled) setSearchingUsers(false);
       }
     }, 250);
-
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
   }, [userSearch]);
+
+  function openNewChatModal() {
+    setNewChatError("");
+    setComposerMode("direct");
+    setGroupName("");
+    setGroupMembers([]);
+    setNewChatOpen(true);
+  }
 
   async function handleSelectConversation(conversationId) {
     setGroupPanelOpen(false);
@@ -620,20 +627,17 @@ function App() {
     event.preventDefault();
     const content = message.trim();
     if (!content || !activeConversation || sending) return;
-
     setSending(true);
     const payload = {
       conversationId: activeConversation.id,
       clientMessageId: crypto.randomUUID(),
       content,
     };
-
     try {
       if (joinedConversationIdRef.current !== activeConversation.id) {
         const joined = await joinConversationRoom(activeConversation.id);
         if (!joined) return;
       }
-
       let response = await emitWithAck("send_message", payload);
       if (response?.code === "JOIN_REQUIRED") {
         clearJoinedRoom(activeConversation.id);
@@ -641,12 +645,10 @@ function App() {
         if (!joined) return;
         response = await emitWithAck("send_message", payload);
       }
-
       if (!response?.ok) {
         setPageError(response?.error || "The message could not be sent.");
         return;
       }
-
       setMessage("");
       setPageError("");
       const saved = normalizeMessage(response.message, user.id);
@@ -657,11 +659,11 @@ function App() {
       setConversations((previous) => previous.map((conversation) =>
         conversation.id === activeConversation.id
           ? {
-              ...conversation,
-              lastMessage: saved.text,
-              lastMessageAt: saved.createdAt,
-              lastMessageSenderId: user.id,
-            }
+            ...conversation,
+            lastMessage: saved.text,
+            lastMessageAt: saved.createdAt,
+            lastMessageSenderId: user.id,
+          }
           : conversation,
       ));
     } finally {
@@ -669,20 +671,16 @@ function App() {
     }
   }
 
-  async function handleSendFile(event) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
+  async function uploadFileToActiveChat(file) {
     if (!file || !activeConversation || sending) return;
     if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
       setPageError(`Files can be up to ${MAX_UPLOAD_MB} MB.`);
       return;
     }
-
     setSending(true);
     setPageError("");
     const conversationId = activeConversation.id;
     try {
-      // Whatever is typed in the box goes along as the caption.
       const response = await uploadAttachment(
         conversationId,
         file,
@@ -704,6 +702,40 @@ function App() {
     }
   }
 
+  async function handleSendFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    await uploadFileToActiveChat(file);
+  }
+
+  function handleDragEnter(event) {
+    if (!activeConversation) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDraggingFile(true);
+  }
+
+  function handleDragLeave(event) {
+    if (!activeConversation) return;
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setIsDraggingFile(false);
+  }
+
+  function handleDragOver(event) {
+    if (!activeConversation) return;
+    event.preventDefault();
+  }
+
+  async function handleDrop(event) {
+    if (!activeConversation) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDraggingFile(false);
+    const file = event.dataTransfer?.files?.[0];
+    if (file) await uploadFileToActiveChat(file);
+  }
+
   async function handleLogout() {
     try {
       if (activeId && socket.connected) {
@@ -716,41 +748,51 @@ function App() {
     }
   }
 
-  if (window.location.pathname === "/verify-email") return <AuthPage />;
-  if (authLoading) return <p>Checking your session...</p>;
+  if (window.location.pathname === "/verify-email") {
+    return <AuthPage theme={theme} onToggleTheme={toggleTheme} />;
+  }
+  if (authLoading) return <p className="empty-search">Checking your session...</p>;
   if (authError) {
     return (
       <div className="auth-error-screen">
         <h2>Unable to connect</h2>
         <p>We couldn't verify your session.</p>
-        <button onClick={checkSession}>Retry</button>
+        <button type="button" className="welcome-cta" onClick={checkSession}>Retry</button>
       </div>
     );
   }
-  if (!user) return <AuthPage />;
+  if (!user) return <AuthPage theme={theme} onToggleTheme={toggleTheme} />;
 
   return (
     <div className="app">
       <aside className={`sidebar ${mobileChatOpen ? "mobile-hidden" : ""}`}>
         <div className="sidebar-header">
           <div className="brand">
-            <MessageCircle size={27} />
+            <div className="brand-badge">
+              <MessageCircle size={22} />
+            </div>
             <h2>LetConnectUs</h2>
           </div>
-          <button
-            className="icon-button"
-            aria-label="New conversation"
-            title="Start a conversation"
-            onClick={() => {
-              setNewChatError("");
-              setComposerMode("direct");
-              setGroupName("");
-              setGroupMembers([]);
-              setNewChatOpen(true);
-            }}
-          >
-            <Plus size={21} />
-          </button>
+          <div className="sidebar-header-actions">
+            <button
+              type="button"
+              className="icon-button"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme === "dark" ? "Light mode" : "Dark mode"}
+            >
+              {theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="New conversation"
+              title="Start a conversation"
+              onClick={openNewChatModal}
+            >
+              <Plus size={21} />
+            </button>
+          </div>
         </div>
 
         <div className="search-box">
@@ -760,6 +802,16 @@ function App() {
             value={conversationSearch}
             onChange={(event) => setConversationSearch(event.target.value)}
           />
+          {conversationSearch && (
+            <button
+              type="button"
+              className="clear-input-btn"
+              onClick={() => setConversationSearch("")}
+              aria-label="Clear search"
+            >
+              <X size={15} />
+            </button>
+          )}
         </div>
 
         <div className="chat-heading">MESSAGES</div>
@@ -812,17 +864,24 @@ function App() {
               {backendStatus === "disconnected" && "Server unavailable"}
             </div>
           </div>
-          <button className="icon-button" onClick={handleLogout} aria-label="Log out" title="Log out">
+          <button type="button" className="icon-button" onClick={handleLogout} aria-label="Log out" title="Log out">
             <LogOut size={20} />
           </button>
         </div>
       </aside>
 
-      <main className={`chat-panel ${mobileChatOpen ? "mobile-visible" : ""}`}>
+      <main
+        className={`chat-panel ${mobileChatOpen ? "mobile-visible" : ""} ${isDraggingFile ? "dragging" : ""}`}
+        onDragEnter={handleDragEnter}
+        onDragLeave={handleDragLeave}
+        onDragOver={handleDragOver}
+        onDrop={handleDrop}
+      >
         {activeConversation ? (
           <>
             <header className="chat-header">
               <button
+                type="button"
                 className="icon-button back-button"
                 onClick={() => setMobileChatOpen(false)}
                 aria-label="Back to conversations"
@@ -841,6 +900,7 @@ function App() {
                 </span>
               </div>
               <button
+                type="button"
                 className="icon-button"
                 aria-label="Start voice call"
                 title="Voice call"
@@ -850,6 +910,7 @@ function App() {
                 <Phone size={20} />
               </button>
               <button
+                type="button"
                 className="icon-button"
                 aria-label="Start video call"
                 title="Video call"
@@ -860,6 +921,7 @@ function App() {
               </button>
               {activeConversation.type === "group" && (
                 <button
+                  type="button"
                   className="icon-button"
                   aria-label="Group details"
                   title="Group details"
@@ -873,6 +935,7 @@ function App() {
                 </button>
               )}
             </header>
+
             {!calls.call && calls.activeCalls[activeConversation.id] && (
               <div className="call-banner">
                 <span>
@@ -887,6 +950,7 @@ function App() {
                 </button>
               </div>
             )}
+
             {groupPanelOpen && activeConversation.type === "group" && (
               <section className="group-panel">
                 <h3>Group settings</h3>
@@ -961,17 +1025,17 @@ function App() {
                       {participant.userId !== user.id
                         && (activeConversation.myRole === "owner"
                           || (activeConversation.myRole === "admin" && participant.role === "member")) && (
-                        <button
-                          type="button"
-                          onClick={() => runGroupAction(() => removeGroupMember(
-                            activeConversation.id,
-                            participant.userId,
-                            csrfToken,
-                          ))}
-                        >
-                          Remove
-                        </button>
-                      )}
+                          <button
+                            type="button"
+                            onClick={() => runGroupAction(() => removeGroupMember(
+                              activeConversation.id,
+                              participant.userId,
+                              csrfToken,
+                            ))}
+                          >
+                            Remove
+                          </button>
+                        )}
                     </div>
                   ))}
                 </div>
@@ -1039,35 +1103,51 @@ function App() {
               {!loadingMessages && messages.length === 0 && (
                 <p className="empty-search">No messages yet. Send the first message.</p>
               )}
-              {messages.map((item) => (
-                <div
-                  key={item.id}
-                  className={`message-row ${item.sender === "me" ? "sent" : "received"}`}
-                >
-                  <div className="message-bubble">
-                    {activeConversation.type === "group" && item.sender !== "me" && (
-                      <span className="sender-name" style={{ color: getColor(item.senderId) }}>{item.senderName}</span>
-                    )}
-                    {item.attachment && !item.deleted && (
-                      <Attachment conversationId={item.conversationId} messageId={item.id} file={item.attachment} />
-                    )}
-                    {item.text && <p>{item.text}</p>}
-                    <span>{item.time}</span>
+              {messages.map((item) => {
+                const receiptState = item.sender === "me" ? getReceiptState(item.receipts) : null;
+                return (
+                  <div
+                    key={item.id}
+                    className={`message-row ${item.sender === "me" ? "sent" : "received"}`}
+                  >
+                    <div className="message-bubble">
+                      {activeConversation.type === "group" && item.sender !== "me" && (
+                        <span className="sender-name" style={{ color: getColor(item.senderId) }}>
+                          {item.senderName}
+                        </span>
+                      )}
+                      {item.attachment && !item.deleted && (
+                        <Attachment conversationId={item.conversationId} messageId={item.id} file={item.attachment} />
+                      )}
+                      {item.text && <p>{item.text}</p>}
+                      <span className="message-meta">
+                        {item.time}
+                        {receiptState === "read" && <CheckCheck size={14} aria-label="Read" />}
+                        {receiptState === "delivered" && <CheckCheck size={14} style={{ opacity: 0.65 }} aria-label="Delivered" />}
+                        {receiptState === "sent" && <Check size={14} style={{ opacity: 0.65 }} aria-label="Sent" />}
+                      </span>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
               <div ref={messagesEndRef} />
             </section>
 
             {pageError && <p className="page-error">{pageError}</p>}
+
             <form className="message-form" onSubmit={handleSendMessage}>
-              <input ref={fileInputRef} type="file" hidden onChange={handleSendFile}
-                accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv,.zip" />
+              <input
+                ref={fileInputRef}
+                type="file"
+                hidden
+                onChange={handleSendFile}
+                accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv,.zip"
+              />
               <button
                 type="button"
                 className="icon-button"
                 aria-label="Attach file"
-                title="Attach a file"
+                title="Attach a file (or drag and drop)"
                 disabled={sending || !socketConnected}
                 onClick={() => fileInputRef.current?.click()}
               >
@@ -1093,9 +1173,15 @@ function App() {
           </>
         ) : (
           <div className="welcome">
-            <MessageCircle size={55} />
+            <div className="welcome-icon">
+              <MessageCircle size={38} />
+            </div>
             <h2>Welcome to LetConnectUs</h2>
-            <p>Select a conversation or start a new one to begin messaging.</p>
+            <p>Select a conversation from the sidebar or start a new direct or group chat.</p>
+            <button type="button" className="welcome-cta" onClick={openNewChatModal}>
+              <Plus size={18} />
+              New conversation
+            </button>
             {pageError && <p className="page-error">{pageError}</p>}
           </div>
         )}
@@ -1117,7 +1203,7 @@ function App() {
                 <h2 id="new-chat-title">Start a conversation</h2>
                 <p>Search by username or display name, or create a group.</p>
               </div>
-              <button className="icon-button" onClick={() => setNewChatOpen(false)} aria-label="Close">
+              <button type="button" className="icon-button" onClick={() => setNewChatOpen(false)} aria-label="Close">
                 <X size={20} />
               </button>
             </header>
