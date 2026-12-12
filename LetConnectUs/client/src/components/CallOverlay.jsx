@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, X } from "lucide-react";
+import { Mic, MicOff, PhoneOff, Video, VideoOff, X } from "lucide-react";
 
 function Tile({ label, stream, self = false, showVideo }) {
   const ref = useRef(null);
@@ -18,7 +18,7 @@ function Tile({ label, stream, self = false, showVideo }) {
 }
 
 function CallOverlay({ calls, conversations }) {
-  const { call, incoming, peers, localStream, muted, cameraOff, callError } = calls;
+  const { call, peers, localStream, muted, cameraOff, callError } = calls;
   const nameOf = (id) => conversations.find((item) => item.id === id)?.name || "Conversation";
   const participants = (id) => conversations.find((item) => item.id === id)?.participants || [];
   const displayName = (userId, fallback) =>
@@ -30,21 +30,6 @@ function CallOverlay({ calls, conversations }) {
         <div className="call-toast" role="alert">
           {callError}
           <button type="button" onClick={calls.clearCallError} aria-label="Dismiss"><X size={16} /></button>
-        </div>
-      )}
-
-      {incoming && !call && (
-        <div className="incoming-call" role="alertdialog" aria-label="Incoming call">
-          <strong>{nameOf(incoming.conversationId)}</strong>
-          <p>Incoming {incoming.media} call from @{incoming.startedBy.username}</p>
-          <div>
-            <button type="button" className="call-button accept" onClick={() => calls.joinCall(incoming)}>
-              <Phone size={18} /> Accept
-            </button>
-            <button type="button" className="call-button end" onClick={calls.declineCall}>
-              <PhoneOff size={18} /> Decline
-            </button>
-          </div>
         </div>
       )}
 

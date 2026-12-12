@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { emitWithAck, socket } from "../socket.js";
 
+function toIncoming(info) {
+  return {
+    ...info, // callId, conversationId, media, startedBy: used to join
+    callerId: info.startedBy.userId,
+    callType: info.media === "video" ? "video" : "voice",
+    status: "ringing",
+  };
+}
+
 // One RTCPeerConnection per other participant (mesh). The person joining sends
 // the offers, so two sides never offer at once.
 export function useCall(enabled) {
   const [call, setCall] = useState(null); // { callId, conversationId, media }
-  const [incoming, setIncoming] = useState(null);
+  const [incomingCalls, setIncomingCalls] = useState({}); // ringing, by conversationId
   const [activeCalls, setActiveCalls] = useState({}); // by conversationId
   const [peers, setPeers] = useState({}); // userId -> { username, stream, state }
   const [localStream, setLocalStream] = useState(null);
@@ -19,6 +28,12 @@ export function useCall(enabled) {
   const iceServers = useRef([]);
   const busy = useRef(false);
   const earlySignals = useRef([]);
+
+  const stopRinging = useCallback((callId) => {
+    setIncomingCalls((previous) => Object.fromEntries(
+      Object.entries(previous).filter(([, item]) => item.callId !== callId),
+    ));
+  }, []);
 
   const updatePeer = useCallback((userId, patch) => {
     setPeers((previous) => ({ ...previous, [userId]: { ...previous[userId], ...patch } }));
@@ -120,7 +135,7 @@ export function useCall(enabled) {
       callRef.current = { callId: result.callId, conversationId: result.conversationId, media: result.media };
       setCall(callRef.current);
       setLocalStream(stream);
-      setIncoming(null);
+      stopRinging(result.callId);
 
       for (const peer of result.peers) {
         updatePeer(peer.userId, { username: peer.username, state: "connecting" });
@@ -140,7 +155,7 @@ export function useCall(enabled) {
     } finally {
       busy.current = false;
     }
-  }, [cleanup, getConnection, handleSignal, sendSignal, updatePeer]);
+  }, [cleanup, getConnection, handleSignal, sendSignal, stopRinging, updatePeer]);
 
   const startCall = useCallback(
     (conversationId, media) => enterCall(media, "call:start", { conversationId, media }),
@@ -157,10 +172,10 @@ export function useCall(enabled) {
     cleanup();
   }, [cleanup]);
 
-  const declineCall = useCallback(() => {
-    if (incoming) socket.emit("call:decline", { callId: incoming.callId });
-    setIncoming(null);
-  }, [incoming]);
+  const declineCall = useCallback((target) => {
+    socket.emit("call:decline", { callId: target.callId });
+    stopRinging(target.callId);
+  }, [stopRinging]);
 
   const toggleTrack = useCallback((kind, setOff) => {
     setOff((off) => {
@@ -180,16 +195,21 @@ export function useCall(enabled) {
       const result = await emitWithAck("call:sync", {});
       if (result?.ok) {
         setActiveCalls(Object.fromEntries(result.calls.map((item) => [item.conversationId, item])));
+        setIncomingCalls(Object.fromEntries(
+          result.calls.filter((item) => item.ringing).map((item) => [item.conversationId, toIncoming(item)]),
+        ));
       }
     }
     function onDisconnect() {
       cleanup();
-      setIncoming(null);
+      setIncomingCalls({});
       setActiveCalls({});
     }
     function onIncoming(info) {
       remember(info);
-      if (!callRef.current) setIncoming(info);
+      if (!callRef.current) {
+        setIncomingCalls((previous) => ({ ...previous, [info.conversationId]: toIncoming(info) }));
+      }
     }
     function onEnded({ callId, conversationId, reason }) {
       setActiveCalls((previous) => {
@@ -198,7 +218,7 @@ export function useCall(enabled) {
         delete next[conversationId];
         return next;
       });
-      setIncoming((current) => (current?.callId === callId ? null : current));
+      stopRinging(callId);
       if (callRef.current?.callId === callId) {
         cleanup();
         if (reason === "declined") setCallError("The call was declined.");
@@ -216,7 +236,7 @@ export function useCall(enabled) {
       else if (busy.current) earlySignals.current.push(data);
     }
     function onAnsweredElsewhere({ callId }) {
-      setIncoming((current) => (current?.callId === callId ? null : current));
+      stopRinging(callId);
     }
 
     const handlers = {
@@ -235,13 +255,13 @@ export function useCall(enabled) {
     return () => {
       for (const [event, handler] of Object.entries(handlers)) socket.off(event, handler);
       cleanup();
-      setIncoming(null);
+      setIncomingCalls({});
       setActiveCalls({});
     };
-  }, [enabled, cleanup, dropPeer, handleSignal, updatePeer]);
+  }, [enabled, cleanup, dropPeer, handleSignal, stopRinging, updatePeer]);
 
   return {
-    call, incoming, activeCalls, peers, localStream, muted, cameraOff, callError,
+    call, incomingCalls, activeCalls, peers, localStream, muted, cameraOff, callError,
     startCall, joinCall, leaveCall, declineCall,
     toggleMute: () => toggleTrack("audio", setMuted),
     toggleCamera: () => toggleTrack("video", setCameraOff),

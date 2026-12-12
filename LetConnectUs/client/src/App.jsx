@@ -39,6 +39,7 @@ import {
 } from "./services/messaging.service.js";
 import Attachment from "./components/Attachment.jsx";
 import CallOverlay from "./components/CallOverlay.jsx";
+import IncomingCallBanner from "./components/IncomingCallBanner.jsx";
 import { useCall } from "./hooks/useCall.js";
 import "./App.css";
 
@@ -819,8 +820,11 @@ function App() {
           {loadingConversations && conversations.length === 0 && (
             <p className="empty-search">Loading conversations...</p>
           )}
-          {filteredConversations.map((conversation) => (
+          {filteredConversations.map((conversation) => {
+            const ringing = calls.call ? null : calls.incomingCalls[conversation.id];
+            return (
             <button
+              type="button"
               key={conversation.id}
               className={`chat-item ${activeId === conversation.id ? "selected" : ""}`}
               onClick={() => handleSelectConversation(conversation.id)}
@@ -839,12 +843,19 @@ function App() {
                     : ""}
                   {conversation.lastMessage}
                 </p>
+                {ringing && (
+                  <span className="ringing-pill">
+                    {ringing.callType === "video" ? <Video size={13} /> : <Phone size={13} />}
+                    Incoming call...
+                  </span>
+                )}
               </div>
               {conversation.unreadCount > 0 && (
                 <span className="unread-count">{conversation.unreadCount}</span>
               )}
             </button>
-          ))}
+            );
+          })}
           {!loadingConversations && filteredConversations.length === 0 && (
             <p className="empty-search">
               {conversationSearch ? "No matching conversations." : "No conversations yet. Use + to find someone."}
@@ -936,7 +947,28 @@ function App() {
               )}
             </header>
 
-            {!calls.call && calls.activeCalls[activeConversation.id] && (
+            {!calls.call && calls.incomingCalls[activeConversation.id] && (
+              <div className="call-banner">
+                <span>Incoming {calls.incomingCalls[activeConversation.id].callType} call...</span>
+                <div className="call-banner-actions">
+                  <button
+                    type="button"
+                    className="call-button accept"
+                    onClick={() => calls.joinCall(calls.incomingCalls[activeConversation.id])}
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    className="call-button end"
+                    onClick={() => calls.declineCall(calls.incomingCalls[activeConversation.id])}
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            )}
+            {!calls.call && !calls.incomingCalls[activeConversation.id] && calls.activeCalls[activeConversation.id] && (
               <div className="call-banner">
                 <span>
                   {calls.activeCalls[activeConversation.id].media === "video" ? "Video" : "Voice"} call in progress
@@ -1188,6 +1220,7 @@ function App() {
       </main>
 
       <CallOverlay calls={calls} conversations={conversations} />
+      <IncomingCallBanner calls={calls} conversations={conversations} onOpen={handleSelectConversation} />
 
       {newChatOpen && (
         <div

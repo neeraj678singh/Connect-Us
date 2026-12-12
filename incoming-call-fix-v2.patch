@@ -1,0 +1,491 @@
+diff --git a/LetConnectUs/client/src/App.css b/LetConnectUs/client/src/App.css
+index 5a82f38..0e6ecf1 100644
+--- a/LetConnectUs/client/src/App.css
++++ b/LetConnectUs/client/src/App.css
+@@ -1271,12 +1271,17 @@
+   background: #b42318;
+ }
+ 
+-.incoming-call,
+ .call-toast {
+   position: fixed;
+-  top: 16px;
++  bottom: 96px;
+   right: 16px;
+   z-index: 210;
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  max-width: calc(100vw - 32px);
++  padding: 12px 14px;
++  font-size: 13px;
+   background: var(--bg-elevated);
+   color: var(--text-main);
+   border: 1px solid var(--border-color);
+@@ -1284,36 +1289,96 @@
+   box-shadow: var(--shadow-lg);
+ }
+ 
+-.incoming-call {
+-  padding: 16px 18px;
+-  max-width: calc(100vw - 32px);
+-}
+-
+-.incoming-call p {
+-  margin: 4px 0 12px;
++.call-toast button {
++  display: flex;
++  border: 0;
++  background: transparent;
+   color: var(--text-muted);
+-  font-size: 13px;
+ }
+ 
+-.incoming-call div {
++/* Incoming calls */
++.call-banner-actions { display: flex; gap: 8px; }
++
++.incoming-banners {
++  position: fixed;
++  top: 8px;
++  left: 50%;
++  transform: translateX(-50%);
++  z-index: 150;
+   display: flex;
++  flex-direction: column;
+   gap: 8px;
++  width: min(440px, calc(100vw - 16px));
+ }
+ 
+-.call-toast {
++.incoming-banner {
+   display: flex;
+   align-items: center;
+-  gap: 10px;
+-  padding: 12px 14px;
+-  font-size: 13px;
+-  max-width: calc(100vw - 32px);
++  gap: 8px;
++  padding: 8px 10px;
++  background: var(--bg-elevated);
++  color: var(--text-main);
++  border: 1px solid var(--primary);
++  border-radius: 14px;
++  box-shadow: var(--shadow-lg);
+ }
+ 
+-.call-toast button {
++.incoming-banner-open {
++  flex: 1;
++  min-width: 0;
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  padding: 0;
+   border: 0;
+   background: transparent;
+-  color: var(--text-muted);
+-  display: flex;
++  color: inherit;
++  text-align: left;
++}
++
++.incoming-banner-open strong, .incoming-banner-open small {
++  display: block;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++.incoming-banner-open > span:last-child { min-width: 0; }
++.incoming-banner-open small { color: var(--text-muted); font-size: 12px; }
++.incoming-banner-dismiss { display: flex; border: 0; background: transparent; color: var(--text-muted); }
++
++.ringing-icon {
++  flex-shrink: 0;
++  width: 34px;
++  height: 34px;
++  border-radius: 50%;
++  display: grid;
++  place-items: center;
++  background: var(--primary-soft);
++  color: var(--primary);
++  animation: ringing-pulse 1.2s ease-in-out infinite;
++}
++
++.ringing-pill {
++  display: inline-flex;
++  align-items: center;
++  gap: 5px;
++  margin-top: 5px;
++  padding: 2px 9px;
++  border-radius: 999px;
++  background: #16803c;
++  color: #fff;
++  font-size: 11px;
++  font-weight: 700;
++}
++.ringing-pill svg { animation: ringing-pulse 1.2s ease-in-out infinite; }
++.chat-top .ringing-pill, .chat-details .ringing-pill { color: #fff; }
++
++@keyframes ringing-pulse {
++  50% { transform: scale(1.18); opacity: 0.65; }
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .ringing-icon, .ringing-pill svg { animation: none; }
+ }
+ 
+ .call-screen {
+diff --git a/LetConnectUs/client/src/App.jsx b/LetConnectUs/client/src/App.jsx
+index 2c31728..fcf050d 100644
+--- a/LetConnectUs/client/src/App.jsx
++++ b/LetConnectUs/client/src/App.jsx
+@@ -39,6 +39,7 @@ import {
+ } from "./services/messaging.service.js";
+ import Attachment from "./components/Attachment.jsx";
+ import CallOverlay from "./components/CallOverlay.jsx";
++import IncomingCallBanner from "./components/IncomingCallBanner.jsx";
+ import { useCall } from "./hooks/useCall.js";
+ import "./App.css";
+ 
+@@ -819,8 +820,11 @@ function App() {
+           {loadingConversations && conversations.length === 0 && (
+             <p className="empty-search">Loading conversations...</p>
+           )}
+-          {filteredConversations.map((conversation) => (
++          {filteredConversations.map((conversation) => {
++            const ringing = calls.call ? null : calls.incomingCalls[conversation.id];
++            return (
+             <button
++              type="button"
+               key={conversation.id}
+               className={`chat-item ${activeId === conversation.id ? "selected" : ""}`}
+               onClick={() => handleSelectConversation(conversation.id)}
+@@ -839,12 +843,19 @@ function App() {
+                     : ""}
+                   {conversation.lastMessage}
+                 </p>
++                {ringing && (
++                  <span className="ringing-pill">
++                    {ringing.callType === "video" ? <Video size={13} /> : <Phone size={13} />}
++                    Incoming call...
++                  </span>
++                )}
+               </div>
+               {conversation.unreadCount > 0 && (
+                 <span className="unread-count">{conversation.unreadCount}</span>
+               )}
+             </button>
+-          ))}
++            );
++          })}
+           {!loadingConversations && filteredConversations.length === 0 && (
+             <p className="empty-search">
+               {conversationSearch ? "No matching conversations." : "No conversations yet. Use + to find someone."}
+@@ -936,7 +947,28 @@ function App() {
+               )}
+             </header>
+ 
+-            {!calls.call && calls.activeCalls[activeConversation.id] && (
++            {!calls.call && calls.incomingCalls[activeConversation.id] && (
++              <div className="call-banner">
++                <span>Incoming {calls.incomingCalls[activeConversation.id].callType} call...</span>
++                <div className="call-banner-actions">
++                  <button
++                    type="button"
++                    className="call-button accept"
++                    onClick={() => calls.joinCall(calls.incomingCalls[activeConversation.id])}
++                  >
++                    Accept
++                  </button>
++                  <button
++                    type="button"
++                    className="call-button end"
++                    onClick={() => calls.declineCall(calls.incomingCalls[activeConversation.id])}
++                  >
++                    Decline
++                  </button>
++                </div>
++              </div>
++            )}
++            {!calls.call && !calls.incomingCalls[activeConversation.id] && calls.activeCalls[activeConversation.id] && (
+               <div className="call-banner">
+                 <span>
+                   {calls.activeCalls[activeConversation.id].media === "video" ? "Video" : "Voice"} call in progress
+@@ -1188,6 +1220,7 @@ function App() {
+       </main>
+ 
+       <CallOverlay calls={calls} conversations={conversations} />
++      <IncomingCallBanner calls={calls} conversations={conversations} onOpen={handleSelectConversation} />
+ 
+       {newChatOpen && (
+         <div
+diff --git a/LetConnectUs/client/src/components/CallOverlay.jsx b/LetConnectUs/client/src/components/CallOverlay.jsx
+index c1010f6..cc32923 100644
+--- a/LetConnectUs/client/src/components/CallOverlay.jsx
++++ b/LetConnectUs/client/src/components/CallOverlay.jsx
+@@ -1,5 +1,5 @@
+ import { useEffect, useRef } from "react";
+-import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, X } from "lucide-react";
++import { Mic, MicOff, PhoneOff, Video, VideoOff, X } from "lucide-react";
+ 
+ function Tile({ label, stream, self = false, showVideo }) {
+   const ref = useRef(null);
+@@ -18,7 +18,7 @@ function Tile({ label, stream, self = false, showVideo }) {
+ }
+ 
+ function CallOverlay({ calls, conversations }) {
+-  const { call, incoming, peers, localStream, muted, cameraOff, callError } = calls;
++  const { call, peers, localStream, muted, cameraOff, callError } = calls;
+   const nameOf = (id) => conversations.find((item) => item.id === id)?.name || "Conversation";
+   const participants = (id) => conversations.find((item) => item.id === id)?.participants || [];
+   const displayName = (userId, fallback) =>
+@@ -33,21 +33,6 @@ function CallOverlay({ calls, conversations }) {
+         </div>
+       )}
+ 
+-      {incoming && !call && (
+-        <div className="incoming-call" role="alertdialog" aria-label="Incoming call">
+-          <strong>{nameOf(incoming.conversationId)}</strong>
+-          <p>Incoming {incoming.media} call from @{incoming.startedBy.username}</p>
+-          <div>
+-            <button type="button" className="call-button accept" onClick={() => calls.joinCall(incoming)}>
+-              <Phone size={18} /> Accept
+-            </button>
+-            <button type="button" className="call-button end" onClick={calls.declineCall}>
+-              <PhoneOff size={18} /> Decline
+-            </button>
+-          </div>
+-        </div>
+-      )}
+-
+       {call && (
+         <section className="call-screen" role="dialog" aria-label="Call">
+           <header>
+diff --git a/LetConnectUs/client/src/components/IncomingCallBanner.jsx b/LetConnectUs/client/src/components/IncomingCallBanner.jsx
+new file mode 100644
+index 0000000..0a53e1f
+--- /dev/null
++++ b/LetConnectUs/client/src/components/IncomingCallBanner.jsx
+@@ -0,0 +1,47 @@
++import { useState } from "react";
++import { Phone, PhoneOff, Video, X } from "lucide-react";
++
++// One row per ringing call, pinned to the top of the app whatever is open.
++function IncomingCallBanner({ calls, conversations, onOpen }) {
++  const [dismissed, setDismissed] = useState([]);
++  const ringing = calls.call
++    ? []
++    : Object.values(calls.incomingCalls).filter((item) => !dismissed.includes(item.callId));
++  if (ringing.length === 0) return null;
++
++  return (
++    <div className="incoming-banners">
++      {ringing.map((item) => {
++        const conversation = conversations.find((entry) => entry.id === item.conversationId);
++        const caller = conversation?.participants.find((person) => person.userId === item.callerId);
++        const callerName = caller?.displayName || `@${item.startedBy.username}`;
++        const Icon = item.callType === "video" ? Video : Phone;
++        return (
++          <div className="incoming-banner" role="alert" key={item.callId}>
++            <button type="button" className="incoming-banner-open" onClick={() => onOpen(item.conversationId)}>
++              <span className="ringing-icon"><Icon size={18} /></span>
++              <span>
++                <strong>{callerName}</strong>
++                <small>
++                  Incoming {item.callType} call
++                  {conversation?.type === "group" ? ` in ${conversation.name}` : ""}
++                </small>
++              </span>
++            </button>
++            <button type="button" className="call-button accept" onClick={() => { onOpen(item.conversationId); calls.joinCall(item); }} aria-label="Accept" title="Accept">
++              <Phone size={16} />
++            </button>
++            <button type="button" className="call-button end" onClick={() => calls.declineCall(item)} aria-label="Decline" title="Decline">
++              <PhoneOff size={16} />
++            </button>
++            <button type="button" className="incoming-banner-dismiss" onClick={() => setDismissed((ids) => [...ids, item.callId])} aria-label="Hide notification" title="Hide (the call keeps ringing)">
++              <X size={16} />
++            </button>
++          </div>
++        );
++      })}
++    </div>
++  );
++}
++
++export default IncomingCallBanner;
+diff --git a/LetConnectUs/client/src/hooks/useCall.js b/LetConnectUs/client/src/hooks/useCall.js
+index f5d77d7..8684646 100644
+--- a/LetConnectUs/client/src/hooks/useCall.js
++++ b/LetConnectUs/client/src/hooks/useCall.js
+@@ -1,11 +1,20 @@
+ import { useCallback, useEffect, useRef, useState } from "react";
+ import { emitWithAck, socket } from "../socket.js";
+ 
++function toIncoming(info) {
++  return {
++    ...info, // callId, conversationId, media, startedBy: used to join
++    callerId: info.startedBy.userId,
++    callType: info.media === "video" ? "video" : "voice",
++    status: "ringing",
++  };
++}
++
+ // One RTCPeerConnection per other participant (mesh). The person joining sends
+ // the offers, so two sides never offer at once.
+ export function useCall(enabled) {
+   const [call, setCall] = useState(null); // { callId, conversationId, media }
+-  const [incoming, setIncoming] = useState(null);
++  const [incomingCalls, setIncomingCalls] = useState({}); // ringing, by conversationId
+   const [activeCalls, setActiveCalls] = useState({}); // by conversationId
+   const [peers, setPeers] = useState({}); // userId -> { username, stream, state }
+   const [localStream, setLocalStream] = useState(null);
+@@ -20,6 +29,12 @@ export function useCall(enabled) {
+   const busy = useRef(false);
+   const earlySignals = useRef([]);
+ 
++  const stopRinging = useCallback((callId) => {
++    setIncomingCalls((previous) => Object.fromEntries(
++      Object.entries(previous).filter(([, item]) => item.callId !== callId),
++    ));
++  }, []);
++
+   const updatePeer = useCallback((userId, patch) => {
+     setPeers((previous) => ({ ...previous, [userId]: { ...previous[userId], ...patch } }));
+   }, []);
+@@ -120,7 +135,7 @@ export function useCall(enabled) {
+       callRef.current = { callId: result.callId, conversationId: result.conversationId, media: result.media };
+       setCall(callRef.current);
+       setLocalStream(stream);
+-      setIncoming(null);
++      stopRinging(result.callId);
+ 
+       for (const peer of result.peers) {
+         updatePeer(peer.userId, { username: peer.username, state: "connecting" });
+@@ -140,7 +155,7 @@ export function useCall(enabled) {
+     } finally {
+       busy.current = false;
+     }
+-  }, [cleanup, getConnection, handleSignal, sendSignal, updatePeer]);
++  }, [cleanup, getConnection, handleSignal, sendSignal, stopRinging, updatePeer]);
+ 
+   const startCall = useCallback(
+     (conversationId, media) => enterCall(media, "call:start", { conversationId, media }),
+@@ -157,10 +172,10 @@ export function useCall(enabled) {
+     cleanup();
+   }, [cleanup]);
+ 
+-  const declineCall = useCallback(() => {
+-    if (incoming) socket.emit("call:decline", { callId: incoming.callId });
+-    setIncoming(null);
+-  }, [incoming]);
++  const declineCall = useCallback((target) => {
++    socket.emit("call:decline", { callId: target.callId });
++    stopRinging(target.callId);
++  }, [stopRinging]);
+ 
+   const toggleTrack = useCallback((kind, setOff) => {
+     setOff((off) => {
+@@ -180,16 +195,21 @@ export function useCall(enabled) {
+       const result = await emitWithAck("call:sync", {});
+       if (result?.ok) {
+         setActiveCalls(Object.fromEntries(result.calls.map((item) => [item.conversationId, item])));
++        setIncomingCalls(Object.fromEntries(
++          result.calls.filter((item) => item.ringing).map((item) => [item.conversationId, toIncoming(item)]),
++        ));
+       }
+     }
+     function onDisconnect() {
+       cleanup();
+-      setIncoming(null);
++      setIncomingCalls({});
+       setActiveCalls({});
+     }
+     function onIncoming(info) {
+       remember(info);
+-      if (!callRef.current) setIncoming(info);
++      if (!callRef.current) {
++        setIncomingCalls((previous) => ({ ...previous, [info.conversationId]: toIncoming(info) }));
++      }
+     }
+     function onEnded({ callId, conversationId, reason }) {
+       setActiveCalls((previous) => {
+@@ -198,7 +218,7 @@ export function useCall(enabled) {
+         delete next[conversationId];
+         return next;
+       });
+-      setIncoming((current) => (current?.callId === callId ? null : current));
++      stopRinging(callId);
+       if (callRef.current?.callId === callId) {
+         cleanup();
+         if (reason === "declined") setCallError("The call was declined.");
+@@ -216,7 +236,7 @@ export function useCall(enabled) {
+       else if (busy.current) earlySignals.current.push(data);
+     }
+     function onAnsweredElsewhere({ callId }) {
+-      setIncoming((current) => (current?.callId === callId ? null : current));
++      stopRinging(callId);
+     }
+ 
+     const handlers = {
+@@ -235,13 +255,13 @@ export function useCall(enabled) {
+     return () => {
+       for (const [event, handler] of Object.entries(handlers)) socket.off(event, handler);
+       cleanup();
+-      setIncoming(null);
++      setIncomingCalls({});
+       setActiveCalls({});
+     };
+-  }, [enabled, cleanup, dropPeer, handleSignal, updatePeer]);
++  }, [enabled, cleanup, dropPeer, handleSignal, stopRinging, updatePeer]);
+ 
+   return {
+-    call, incoming, activeCalls, peers, localStream, muted, cameraOff, callError,
++    call, incomingCalls, activeCalls, peers, localStream, muted, cameraOff, callError,
+     startCall, joinCall, leaveCall, declineCall,
+     toggleMute: () => toggleTrack("audio", setMuted),
+     toggleCamera: () => toggleTrack("video", setCameraOff),
+diff --git a/LetConnectUs/server/src/sockets/calls.js b/LetConnectUs/server/src/sockets/calls.js
+index 0b23a8a..837253b 100644
+--- a/LetConnectUs/server/src/sockets/calls.js
++++ b/LetConnectUs/server/src/sockets/calls.js
+@@ -76,6 +76,7 @@ function addPeer(call, socket) {
+     const me = profile(socket);
+     const others = [...call.peers.values()].map((peer) => peer.profile);
+     call.peers.set(me.userId, { socket, profile: me });
++    if (call.peers.size > 1) call.answered = true;
+     for (const peer of call.peers.values()) {
+         if (peer.socket !== socket) peer.socket.emit("call:peer_joined", { callId: call.id, peer: me });
+     }
+@@ -113,7 +114,10 @@ async function startCall(socket, { conversationId, media, type }) {
+         return fail("PEER_BUSY", "The other person is on another call");
+     }
+ 
+-    const call = { id: randomUUID(), conversationId, media, type, startedBy: profile(socket), peers: new Map() };
++    const call = {
++        id: randomUUID(), conversationId, media, type, startedBy: profile(socket),
++        peers: new Map(), answered: false, declined: new Set(),
++    };
+     calls.set(call.id, call);
+     call.ringTimer = setTimeout(() => endCall(call, "no_answer"), RING_TIMEOUT_MS);
+     call.ringTimer.unref?.();
+@@ -172,6 +176,7 @@ export function registerCallHandlers(socket) {
+     handle("call:decline", async ({ callId }) => {
+         const call = calls.get(callId);
+         if (!call || !(await assertConversationMembership(userId, call.conversationId))) return { ok: true };
++        call.declined.add(userId);
+         if (call.type === "direct" && !call.peers.has(userId)) endCall(call, "declined");
+         else socket.to(`user:${userId}`).emit("call:answered_elsewhere", { callId });
+         return { ok: true };
+@@ -188,7 +193,9 @@ export function registerCallHandlers(socket) {
+     handle("call:sync", async () => {
+         const visible = [];
+         for (const call of calls.values()) {
+-            if (await assertConversationMembership(userId, call.conversationId)) visible.push(summary(call));
++            if (!(await assertConversationMembership(userId, call.conversationId))) continue;
++            const ringing = !call.answered && !call.peers.has(userId) && !call.declined.has(userId);
++            visible.push({ ...summary(call), ringing });
+         }
+         return { ok: true, calls: visible };
+     });

@@ -76,6 +76,7 @@ function addPeer(call, socket) {
     const me = profile(socket);
     const others = [...call.peers.values()].map((peer) => peer.profile);
     call.peers.set(me.userId, { socket, profile: me });
+    if (call.peers.size > 1) call.answered = true;
     for (const peer of call.peers.values()) {
         if (peer.socket !== socket) peer.socket.emit("call:peer_joined", { callId: call.id, peer: me });
     }
@@ -113,7 +114,10 @@ async function startCall(socket, { conversationId, media, type }) {
         return fail("PEER_BUSY", "The other person is on another call");
     }
 
-    const call = { id: randomUUID(), conversationId, media, type, startedBy: profile(socket), peers: new Map() };
+    const call = {
+        id: randomUUID(), conversationId, media, type, startedBy: profile(socket),
+        peers: new Map(), answered: false, declined: new Set(),
+    };
     calls.set(call.id, call);
     call.ringTimer = setTimeout(() => endCall(call, "no_answer"), RING_TIMEOUT_MS);
     call.ringTimer.unref?.();
@@ -172,6 +176,7 @@ export function registerCallHandlers(socket) {
     handle("call:decline", async ({ callId }) => {
         const call = calls.get(callId);
         if (!call || !(await assertConversationMembership(userId, call.conversationId))) return { ok: true };
+        call.declined.add(userId);
         if (call.type === "direct" && !call.peers.has(userId)) endCall(call, "declined");
         else socket.to(`user:${userId}`).emit("call:answered_elsewhere", { callId });
         return { ok: true };
@@ -188,7 +193,9 @@ export function registerCallHandlers(socket) {
     handle("call:sync", async () => {
         const visible = [];
         for (const call of calls.values()) {
-            if (await assertConversationMembership(userId, call.conversationId)) visible.push(summary(call));
+            if (!(await assertConversationMembership(userId, call.conversationId))) continue;
+            const ringing = !call.answered && !call.peers.has(userId) && !call.declined.has(userId);
+            visible.push({ ...summary(call), ringing });
         }
         return { ok: true, calls: visible };
     });
