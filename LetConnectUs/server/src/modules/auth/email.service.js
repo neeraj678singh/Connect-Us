@@ -1,48 +1,52 @@
-import { Resend } from "resend";
 import env from "../../config/env.js";
 
-console.log("Email configuration:", {
-    apiKeyConfigured: Boolean(env.resendApiKey),
-    senderConfigured: Boolean(env.emailFrom),
-    frontendConfigured: Boolean(env.frontendOrigin),
-});
+const BREVO_URL = "https://api.brevo.com/v3/smtp/email";
 
-const resend = new Resend(env.resendApiKey);
+// Accepts "you@example.com" or "LetConnectUs <you@example.com>".
+function parseSender(value = "") {
+    const match = value.match(/^(.*)<(.+)>$/);
+    return match
+        ? { name: match[1].trim() || "LetConnectUs", email: match[2].trim() }
+        : { name: "LetConnectUs", email: value.trim() };
+}
 
 export async function sendVerificationEmail({ email, token }) {
-    const verificationUrl = new URL(
-        "/verify-email",
-        env.frontendOrigin
-    );
+    if (!env.brevoApiKey || !env.emailFrom) {
+        throw new Error("BREVO_API_KEY or EMAIL_FROM is not set");
+    }
 
+    const verificationUrl = new URL("/verify-email", env.frontendOrigin);
     verificationUrl.searchParams.set("token", token);
 
-    const { data, error } = await resend.emails.send({
-        from: env.emailFrom,
-        to: email,
-        subject: "Verify your LetConnectUs account",
-        html: `
-            <div>
-                <h2>Welcome to LetConnectUs</h2>
-                <p>Verify your email address to activate your account.</p>
-                <p>
-                    <a href="${verificationUrl.toString()}">
-                        Verify email address
-                    </a>
-                </p>
-                <p>This link expires in 30 minutes.</p>
-            </div>
-        `,
+    const response = await fetch(BREVO_URL, {
+        method: "POST",
+        headers: {
+            "api-key": env.brevoApiKey,
+            "content-type": "application/json",
+            accept: "application/json",
+        },
+        signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({
+            sender: parseSender(env.emailFrom),
+            to: [{ email }],
+            subject: "Verify your LetConnectUs account",
+            htmlContent: `
+                <div>
+                    <h2>Welcome to LetConnectUs</h2>
+                    <p>Verify your email address to activate your account.</p>
+                    <p><a href="${verificationUrl.toString()}">Verify email address</a></p>
+                    <p>This link expires in 30 minutes.</p>
+                </div>
+            `,
+        }),
     });
 
-    if (error) {
-        console.error("Verification email delivery failed:", error);
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+        console.error("Brevo rejected the email:", response.status, data.code, data.message);
         throw new Error("Could not send verification email");
     }
 
-    return {
-        sent: true,
-        reason: "resend",
-        messageId: data?.id ?? null,
-    };
+    return { sent: true, reason: "brevo", messageId: data.messageId ?? null };
 }

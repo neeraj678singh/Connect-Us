@@ -8,8 +8,16 @@ const env = {
   frontendOrigin:
     process.env.FRONTEND_ORIGIN || "http://localhost:5173",
 
+  // Backblaze B2 file storage
+  b2: {
+    endpoint: process.env.B2_ENDPOINT,
+    bucket: process.env.B2_BUCKET,
+    keyId: process.env.B2_KEY_ID,
+    appKey: process.env.B2_APP_KEY,
+  },
+
   // Email configuration
-  resendApiKey: process.env.RESEND_API_KEY,
+  brevoApiKey: process.env.BREVO_API_KEY,
   emailFrom: process.env.EMAIL_FROM,
 
   // Database configuration (Render provides DATABASE_URL)
